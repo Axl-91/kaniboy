@@ -1,21 +1,26 @@
 //! Emulation of the OAM DMA (Direct Memory Access) controller.
 //!
-//! On real hardware, writing to the `FF46` (DMA) register triggers a
-//! transfer that copies 160 bytes (`0x00`..=`0x9F`) from `source << 8`
-//! into OAM, at a rate of one byte every 4 T-Cycles, after an initial
-//! startup delay before the transfer actually begins.
+//! Writing to `$FF46` (`DMA`) triggers a transfer that copies 160 bytes
+//! (`0x00..=0x9F`) from `source << 8` into PPU OAM (`$FE00..=$FE9F`), one byte
+//! every 4 T-cycles, after an 8 T-cycle startup delay. Retriggering while a
+//! transfer is already running schedules a restart with its own delay
+//! ([`RESTART_DELAY`]).
 //!
-//! This module models that state machine cycle by cycle, including the
-//! case where a DMA is retriggered while a previous one is still in
-//! progress (a restart), which on real hardware resets the timing with
-//! a different delay (`RESTART_DELAY`).
+//! [`MemoryBus::dma_tick`](crate::memory::MemoryBus) drives the controller once
+//! per T-cycle in three steps: [`Dma::consume_cycle`], optionally a byte copy
+//! when [`Dma::can_transfer_byte`] is true (source read through the bus,
+//! destination written directly to PPU OAM), then [`Dma::tick`]. While a DMA
+//! is in progress, the CPU cannot read or write OAM through the bus.
 
 /// Last valid index within an OAM transfer block (160 bytes: 0x00..=0x9F).
 const LAST_INDEX: u8 = 0x9F;
 
-// Delays expressed in T-Cycles
+// Delays expressed in T-cycles.
+/// Startup wait before the first byte becomes transferable.
 const START_DELAY: u8 = 8;
+/// Cadence between transferred bytes (and initial wait in `Transferring`).
 const TRANSFER_DELAY: u8 = 4;
+/// Wait before a pending restart source takes effect.
 const RESTART_DELAY: u8 = 8;
 
 #[cfg(test)]
@@ -24,20 +29,24 @@ mod tests;
 /// Possible states of the DMA state machine.
 #[derive(Debug)]
 enum DmaState {
+    /// No transfer in progress.
     Inactive,
+    /// Waiting out [`START_DELAY`] before transferring.
     Starting,
+    /// Copying byte `index` (`0..=0x9F`) into OAM.
     Transferring { index: u8 },
 }
 
 /// OAM DMA controller.
 ///
-/// [`Dma::tick`] must be called once per T-Cycle to advance the state
+/// [`Dma::tick`] must be called once per T-cycle to advance the state
 /// machine, and [`Dma::consume_cycle`] to decrement the various delay
 /// counters within that same cycle.
 #[derive(Debug)]
 pub struct Dma {
     state: DmaState,
     active_source: u16,
+    /// Source page for a restart requested while already active, if any.
     pub pending_source: Option<u16>,
 
     start_delay: u8,
@@ -46,6 +55,7 @@ pub struct Dma {
 }
 
 impl Dma {
+    /// Creates an inactive DMA controller.
     pub fn new() -> Self {
         Self {
             state: DmaState::Inactive,
@@ -58,6 +68,8 @@ impl Dma {
         }
     }
 
+    /// Returns the current OAM byte index (`0..=0x9F`), or `0` when inactive
+    /// or still starting.
     pub fn get_index(&self) -> u8 {
         match self.state {
             DmaState::Inactive => 0,
@@ -70,6 +82,8 @@ impl Dma {
         matches!(self.state, DmaState::Starting)
     }
 
+    /// Returns whether a byte copy is currently in progress (used by the bus
+    /// to block CPU OAM access).
     pub fn is_transferring(&self) -> bool {
         matches!(self.state, DmaState::Transferring { .. })
     }
@@ -95,6 +109,8 @@ impl Dma {
         }
     }
 
+    /// Returns the bus address to read from for the current byte, or `0` when
+    /// inactive or starting.
     pub fn source_address(&self) -> u16 {
         match self.state {
             DmaState::Inactive => 0,
@@ -103,10 +119,12 @@ impl Dma {
         }
     }
 
+    /// Returns whether a byte is due to be copied on this T-cycle.
     pub fn can_transfer_byte(&self) -> bool {
         self.is_transferring() && self.transfer_delay == 0
     }
 
+    /// Switches to a restarted transfer at `new_source`, index `0`.
     fn set_new_source(&mut self, new_source: u16) {
         self.active_source = new_source;
         self.pending_source = None;
