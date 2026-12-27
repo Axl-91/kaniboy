@@ -1,11 +1,30 @@
+//! Command-line entry point for the KaniBoy graphical emulator.
+//!
+//! Usage:
+//!
+//! ```text
+//! kaniboy [--boot <boot_rom>] [rom]
+//! ```
+//!
+//! `--boot` may also be written as `--boot=<boot_rom>`. If no game ROM is
+//! supplied, a native file dialog opens to choose one. The boot ROM is
+//! optional: without it, the emulator starts directly in the DMG post-boot
+//! state at the cartridge entry point (`$0100`).
+//!
+//! After loading the cartridge and optional boot ROM, control is handed to
+//! [`frontend::run`], which owns the window, input, audio, and frame pacing.
+
 use kaniboy::{Emulator, bootrom::BootRom, cartridge::Cartridge, frontend};
 use log::info;
 use std::{io, path::PathBuf, process};
 
 const USAGE: &str = "usage: kaniboy [--boot <boot_rom>] [rom]";
 
+/// Parsed command-line arguments.
 struct Args {
+    /// Optional 256-byte boot ROM to execute before the cartridge.
     boot_rom: Option<PathBuf>,
+    /// Optional path to the game ROM; if absent, a file picker is shown.
     rom: Option<PathBuf>,
 }
 
@@ -17,6 +36,10 @@ fn pick_rom() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Parses `--boot <path>`, `--boot=<path>`, and at most one positional ROM path.
+///
+/// Returns an error message for unknown options, a missing `--boot` argument,
+/// or more than one ROM path.
 fn parse_args() -> Result<Args, String> {
     let mut args = std::env::args().skip(1);
     let mut boot_rom = None;
