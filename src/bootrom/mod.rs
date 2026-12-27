@@ -1,17 +1,29 @@
+//! Optional DMG boot ROM overlay.
+//!
+//! On real hardware the boot ROM maps at `$0000..=$00FF` at power-on and
+//! executes before the cartridge. Once the boot code writes a nonzero value to
+//! `$FF50`, the boot ROM is locked out and the cartridge is mapped at `$0000`.
+//! [`crate::memory::MemoryBus`] checks [`BootRom::is_enabled`] before reading
+//! cartridge ROM in that range and calls [`BootRom::disable`] on the lockout
+//! write.
+
 use std::{
     fs,
     io::{self, ErrorKind},
     path::Path,
 };
 
+/// Size of the DMG boot ROM in bytes (`$100`).
 pub const BOOT_ROM_SIZE: usize = 0x100;
 
+/// A 256-byte boot ROM image plus its one-way enable latch.
 pub struct BootRom {
     data: [u8; BOOT_ROM_SIZE],
     enabled: bool,
 }
 
 impl BootRom {
+    /// Creates a boot ROM from a 256-byte image, enabled by default.
     pub fn new(data: [u8; BOOT_ROM_SIZE]) -> Self {
         Self {
             data,
@@ -19,6 +31,8 @@ impl BootRom {
         }
     }
 
+    /// Loads a boot ROM from `path`, failing with [`ErrorKind::InvalidData`]
+    /// if the file is not exactly [`BOOT_ROM_SIZE`] bytes long.
     pub fn from_file(path: impl AsRef<Path>) -> io::Result<Self> {
         let data = fs::read(path)?;
 
@@ -35,14 +49,18 @@ impl BootRom {
         Ok(Self::new(boot_rom))
     }
 
+    /// Reads a byte from the boot ROM image. Callers must pass an address in
+    /// `0..BOOT_ROM_SIZE` (the bus only calls this for `$0000..=$00FF`).
     pub fn read(&self, address: u16) -> u8 {
         self.data[address as usize]
     }
 
+    /// Returns whether the boot ROM is currently overlaying cartridge ROM.
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
 
+    /// Permanently disables the boot ROM overlay.
     pub fn disable(&mut self) {
         self.enabled = false;
     }
