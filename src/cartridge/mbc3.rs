@@ -1,7 +1,17 @@
-//! MBC3 memory bank controller implementation.
+//! MBC3 memory bank controller.
 //!
-//! Handles ROM banking and external RAM banking.
-//! RTC support is not implemented yet.
+//! Control registers:
+//!
+//! | Range | Effect |
+//! |---|---|
+//! | `$0000..=$1FFF` | RAM/RTC enable when `(value & 0x0F) == 0x0A` |
+//! | `$2000..=$3FFF` | 7-bit ROM bank; `0` is remapped to `1` |
+//! | `$4000..=$5FFF` | RAM bank (`0..=3`) or RTC register select |
+//! | `$6000..=$7FFF` | RTC latch (ignored) |
+//!
+//! RTC registers and latching, as well as cartridge type codes `0x0F`/`0x10`
+//! (MBC3+TIMER), are not implemented. RAM accesses outside the installed RAM
+//! size return `0xFF` / are ignored rather than mirroring.
 
 use crate::{
     cartridge::mbc::Mbc,
@@ -34,7 +44,7 @@ const LAST_RAM_BANK: u8 = 3;
 const RAM_ADDRESS_END: u16 = 0xBFFF;
 const DISABLED_RAM_VALUE: u8 = 0xFF;
 
-/// Represents an MBC3 memory bank controller.
+/// An MBC3 controller with optional battery-backed external RAM.
 pub struct Mbc3 {
     has_battery: bool,
     rom_bank: u8,
@@ -59,6 +69,8 @@ impl Mbc3 {
         ROM_BANK_SIZE * self.rom_bank as usize
     }
 
+    /// Computes the physical RAM index, or `None` if no RAM is installed,
+    /// the selected bank is above 3, or the address exceeds the RAM size.
     fn get_ram_offset(&self, address: u16) -> Option<usize> {
         if self.ram.is_empty() || self.ram_bank > LAST_RAM_BANK {
             return None;
@@ -112,6 +124,7 @@ impl Mbc for Mbc3 {
         }
     }
 
+    /// Reads external RAM, returning `0xFF` when disabled or out of range.
     fn read_ram(&self, address: u16) -> u8 {
         if !self.ram_enabled || !(CARTRIDGE_RAM_START..=RAM_ADDRESS_END).contains(&address) {
             return DISABLED_RAM_VALUE;
@@ -123,6 +136,7 @@ impl Mbc for Mbc3 {
         }
     }
 
+    /// Writes external RAM; ignored when disabled or out of range.
     fn write_ram(&mut self, address: u16, value: u8) {
         if !self.ram_enabled || !(CARTRIDGE_RAM_START..=RAM_ADDRESS_END).contains(&address) {
             return;
@@ -145,6 +159,7 @@ impl Mbc for Mbc3 {
         self.ram_bank
     }
 
+    /// Returns a copy of external RAM if the cartridge has a battery.
     fn get_save_data(&self) -> Option<Vec<u8>> {
         if !self.has_battery || self.ram.is_empty() {
             return None;
@@ -153,6 +168,7 @@ impl Mbc for Mbc3 {
         Some(self.ram.clone())
     }
 
+    /// Loads a save file whose length matches the installed RAM exactly.
     fn load_save_data(&mut self, data: &[u8]) -> bool {
         if !self.has_battery || data.len() != self.ram.len() {
             return false;

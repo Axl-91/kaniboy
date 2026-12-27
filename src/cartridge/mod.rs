@@ -1,6 +1,15 @@
-//! Game Boy cartridge implementation.
+//! Game Boy cartridge ROM, external RAM, and memory bank controllers.
 //!
-//! Handles cartridge ROM and RAM access through the memory bank controller (MBC).
+//! [`Cartridge`] owns the ROM image and a [`mbc::CartridgeMbc`] selected from
+//! the cartridge header at `$0147` (type) and `$0149` (RAM size). ROM reads in
+//! `$0000..=$7FFF` and RAM reads in `$A000..=$BFFF` are translated through the
+//! active MBC; writes to `$0000..=$7FFF` configure banking rather than ROM
+//! contents. Supported controllers are MBC1, MBC2, MBC3 (without RTC), and
+//! MBC5; ROM-only cartridges use an MBC1 instance with banking disabled in
+//! practice.
+//!
+//! Battery-backed cartridges load a sibling `.sav` file on
+//! [`Cartridge::from_file`] and can persist it again via [`Cartridge::save`].
 
 mod cartridge_info;
 pub mod mbc;
@@ -35,9 +44,12 @@ use crate::memory::map::{
     MBC1_SIMPLE_END, MBC1_SIMPLE_START, RAM_BANK_SIZE, ROM_ONLY,
 };
 
+/// Header byte encoding the cartridge RAM size.
 const RAM_SIZE_CODE_ADDRESS: usize = 0x0149;
+/// Header byte encoding the cartridge type / MBC.
 const CARTRIDGE_TYPE_ADDRESS: usize = 0x0147;
 
+/// Builds an `InvalidData` error for cartridge type codes not supported here.
 fn unsupported_type(mbc_type: u8) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -45,6 +57,10 @@ fn unsupported_type(mbc_type: u8) -> io::Error {
     )
 }
 
+/// Maps a header cartridge-type code to its MBC implementation.
+///
+/// Battery-backed variants enable `.sav` persistence. MBC3 RTC cartridges
+/// (`0x0F`/`0x10`) and other less common controllers are rejected.
 fn select_mbc(mbc_type: u8, ram_size: usize) -> io::Result<CartridgeMbc> {
     match mbc_type {
         // ROM-only cartridges don't have an MBC, but we can reuse the MBC1
@@ -67,6 +83,8 @@ fn select_mbc(mbc_type: u8, ram_size: usize) -> io::Result<CartridgeMbc> {
     }
 }
 
+/// Converts the header RAM size code (`$0149`) into a byte count.
+/// Unknown codes are treated as no RAM.
 fn select_ram_size(ram_type: u8) -> usize {
     match ram_type {
         0x00 => 0,
@@ -79,7 +97,10 @@ fn select_ram_size(ram_type: u8) -> usize {
     }
 }
 
-/// Represents a Game Boy cartridge with ROM, RAM, and a memory bank controller.
+/// A Game Boy cartridge: ROM image, external RAM, and memory bank controller.
+///
+/// The `path` is `Some` only when created via [`Cartridge::from_file`]; it is
+/// used to derive the sibling `.sav` path for battery-backed saves.
 pub struct Cartridge {
     title: String,
     rom: Vec<u8>,
@@ -88,7 +109,8 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
-    /// Creates a new cartridge with the given ROM and RAM size.
+    /// Creates a cartridge directly from a ROM image and an MBC, with title
+    /// `"UNTITLED"` and no associated `.sav` file.
     pub fn new(rom: Vec<u8>, mbc: CartridgeMbc) -> Self {
         Self {
             title: "UNTITLED".to_owned(),
@@ -102,8 +124,11 @@ impl Cartridge {
         self.title.clone()
     }
 
-    /// Loads a cartridge ROM from the given file path
-    /// and initializes its RAM from the cartridge header.
+    /// Loads a ROM from `path`, parses the header to select the MBC and RAM
+    /// size, prints a summary banner, and loads any existing `.sav` file.
+    ///
+    /// Fails if the file is too small to contain the header, if the cartridge
+    /// type is unsupported, or if an existing save file has the wrong size.
     pub fn from_file<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let path = path.as_ref();
         let mut title = "UNTITLED".to_owned();
@@ -136,7 +161,11 @@ impl Cartridge {
         Ok(cartridge)
     }
 
-    /// Reads a byte from the cartridge ROM or RAM address space.
+    /// Reads a byte from `$0000..=$7FFF` (ROM) or `$A000..=$BFFF` (RAM).
+    ///
+    /// ROM offsets produced by the MBC are wrapped with `% self.rom.len()`, so
+    /// small ROMs mirror safely instead of panicking. Other addresses are a
+    /// caller error (the bus only routes cartridge ranges here).
     pub fn read(&self, address: u16) -> u8 {
         match address {
             CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END => {
@@ -148,7 +177,8 @@ impl Cartridge {
         }
     }
 
-    /// Writes a byte to the cartridge address space or its memory bank controller.
+    /// Routes a write to the MBC control registers (`$0000..=$7FFF`) or to
+    /// cartridge RAM (`$A000..=$BFFF`). Other addresses are a caller error.
     pub fn write(&mut self, address: u16, value: u8) {
         match address {
             CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END => {
@@ -161,10 +191,12 @@ impl Cartridge {
         }
     }
 
+    /// Returns the ROM path with its extension replaced by `.sav`.
     fn save_path(&self) -> Option<PathBuf> {
         self.path.as_ref().map(|path| path.with_extension("sav"))
     }
 
+    /// Loads cartridge RAM from the sibling `.sav` file, if present.
     fn load_save(&mut self) -> io::Result<()> {
         let Some(save_path) = self.save_path() else {
             return Ok(());
@@ -186,6 +218,9 @@ impl Cartridge {
         Ok(())
     }
 
+    /// Saves battery-backed cartridge RAM to the sibling `.sav` file.
+    ///
+    /// Does nothing when the cartridge has no file path, no battery, or no RAM.
     pub fn save(&self) -> io::Result<()> {
         let Some(save_path) = self.save_path() else {
             return Ok(());

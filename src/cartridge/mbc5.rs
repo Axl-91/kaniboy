@@ -1,6 +1,18 @@
-//! MBC5 memory bank controller implementation.
+//! MBC5 memory bank controller.
 //!
-//! Handles ROM and RAM bank selection for Game Boy cartridges.
+//! Control registers:
+//!
+//! | Range | Effect |
+//! |---|---|
+//! | `$0000..=$1FFF` | RAM enable when `value == 0x0A` |
+//! | `$2000..=$2FFF` | Low 8 bits of the 9-bit ROM bank |
+//! | `$3000..=$3FFF` | Bit 8 of the ROM bank (`value & 0x01`) |
+//! | `$4000..=$5FFF` | Low 4 bits of the RAM bank |
+//!
+//! ROM bank `0` is selectable (no MBC1-style remap). Unlike MBC1, RAM
+//! addresses are not mirrored modulo the installed RAM size; out-of-range
+//! accesses return `0xFF` / are ignored. Rumble is not modeled, though rumble
+//! cartridge type codes are accepted.
 
 use crate::{
     cartridge::mbc::Mbc,
@@ -36,7 +48,7 @@ const DEFAULT_ROM_BANK: u16 = 1;
 const DEFAULT_RAM_BANK: u8 = 0;
 const DISABLED_RAM_VALUE: u8 = 0xFF;
 
-/// Represents an MBC5 memory bank controller.
+/// An MBC5 controller with 9-bit ROM banking and optional battery-backed RAM.
 pub struct Mbc5 {
     has_battery: bool,
     rom_bank: u16,
@@ -61,6 +73,8 @@ impl Mbc5 {
         ROM_BANK_SIZE * self.rom_bank as usize
     }
 
+    /// Computes the physical RAM index, or `None` if no RAM is installed or
+    /// the bank/address exceeds the RAM size (no mirroring).
     fn get_ram_offset(&self, address: u16) -> Option<usize> {
         if self.ram.is_empty() {
             return None;
@@ -75,6 +89,7 @@ impl Mbc5 {
 }
 
 impl Mbc for Mbc5 {
+    /// Translates a `$0000..=$7FFF` address into a physical ROM byte offset.
     fn read(&self, address: u16) -> usize {
         match address {
             FIXED_ROM_BANK_START..=FIXED_ROM_BANK_END => address as usize,
@@ -86,6 +101,7 @@ impl Mbc for Mbc5 {
         }
     }
 
+    /// Updates RAM enable, the split 9-bit ROM bank register, or the RAM bank.
     fn write(&mut self, address: u16, value: u8) {
         match address {
             RAM_ENABLE_START..=RAM_ENABLE_END => {
@@ -105,6 +121,7 @@ impl Mbc for Mbc5 {
         }
     }
 
+    /// Reads external RAM, returning `0xFF` when disabled or out of range.
     fn read_ram(&self, address: u16) -> u8 {
         if !self.ram_enabled || !(CARTRIDGE_RAM_START..=RAM_ADDRESS_END).contains(&address) {
             return DISABLED_RAM_VALUE;
@@ -116,6 +133,7 @@ impl Mbc for Mbc5 {
         }
     }
 
+    /// Writes external RAM; ignored when disabled or out of range.
     fn write_ram(&mut self, address: u16, value: u8) {
         if !self.ram_enabled || !(CARTRIDGE_RAM_START..=RAM_ADDRESS_END).contains(&address) {
             return;
@@ -138,6 +156,7 @@ impl Mbc for Mbc5 {
         self.ram_bank
     }
 
+    /// Returns a copy of external RAM if the cartridge has a battery.
     fn get_save_data(&self) -> Option<Vec<u8>> {
         if !self.has_battery || self.ram.is_empty() {
             return None;
@@ -146,6 +165,7 @@ impl Mbc for Mbc5 {
         Some(self.ram.clone())
     }
 
+    /// Loads a save file whose length matches the installed RAM exactly.
     fn load_save_data(&mut self, data: &[u8]) -> bool {
         if !self.has_battery || data.len() != self.ram.len() {
             return false;

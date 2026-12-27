@@ -1,4 +1,9 @@
-//! Cartridge header parsing, used for the startup banner.
+//! Cartridge header parsing for the startup banner.
+//!
+//! Reads the title (`$0134..=$0143`), cartridge type (`$0147`), ROM size
+//! (`$0148`), and RAM size (`$0149`) from a ROM image and formats a
+//! human-readable summary via [`CartridgeInfo`]. Display-only: actual MBC
+//! selection happens in [`Cartridge::from_file`](super::Cartridge::from_file).
 
 use std::fmt;
 
@@ -12,6 +17,8 @@ const HEADER_END: usize = 0x14F;
 const KIB_PER_MIB: usize = 1024;
 
 /// Human-readable summary of the cartridge header.
+///
+/// Printed when a ROM is loaded via [`Cartridge::from_file`](super::Cartridge::from_file).
 pub struct CartridgeInfo {
     title: String,
     cartridge_type: String,
@@ -20,11 +27,16 @@ pub struct CartridgeInfo {
 }
 
 impl CartridgeInfo {
+    /// Returns the sanitized cartridge title, or `"UNTITLED"` if empty.
     pub fn title(&self) -> &str {
         &self.title
     }
 
     /// Parses the header. Returns `None` if the ROM is too small to have one.
+    ///
+    /// The title stops at a NUL byte and drops non-printable bytes, which also
+    /// filters out the CGB compatibility flag that may occupy the last title
+    /// byte. Unknown ROM size codes fall back to the actual file size.
     pub fn parse(rom: &[u8]) -> Option<Self> {
         if rom.len() <= HEADER_END {
             return None;
@@ -90,6 +102,7 @@ impl fmt::Display for CartridgeInfo {
     }
 }
 
+/// Formats a size in KiB, switching to MiB for exact multiples of 1024 KiB.
 fn format_kib(kib: usize) -> String {
     if kib >= KIB_PER_MIB && kib.is_multiple_of(KIB_PER_MIB) {
         format!("{} MiB", kib / KIB_PER_MIB)
@@ -98,6 +111,8 @@ fn format_kib(kib: usize) -> String {
     }
 }
 
+/// Returns the human-readable name of a cartridge type code.
+/// Includes controllers not yet implemented by the emulator.
 fn cartridge_type_name(code: u8) -> String {
     let name = match code {
         0x00 => "ROM ONLY",

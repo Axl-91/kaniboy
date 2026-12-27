@@ -1,6 +1,17 @@
-//! MBC1 memory bank controller implementation.
+//! MBC1 memory bank controller.
 //!
-//! Handles ROM and RAM bank selection for Game Boy cartridges.
+//! Control registers:
+//!
+//! | Range | Effect |
+//! |---|---|
+//! | `$0000..=$1FFF` | RAM enable when `(value & 0x0F) == 0x0A` |
+//! | `$2000..=$3FFF` | Low 5 bits of the ROM bank; `0` is remapped to `1` |
+//! | `$4000..=$5FFF` | High 2 bits of the bank number |
+//! | `$6000..=$7FFF` | Banking mode: bit 0 = `0` ROM mode, `1` RAM mode |
+//!
+//! In ROM mode, `$0000..=$3FFF` is fixed to bank 0 and RAM stays on bank 0;
+//! in RAM mode, the high 2 bits select the fixed ROM bank and the RAM bank.
+//! RAM addresses wrap modulo the actual installed RAM size.
 
 use crate::{
     cartridge::mbc::Mbc,
@@ -29,13 +40,13 @@ pub(crate) const BANKING_MODE_END: u16 = 0x7FFF;
 
 pub(crate) const RAM_ENABLE_VALUE: u8 = 0x0A;
 
-/// MBC1 banking mode.
+/// MBC1 banking mode, selected by bit 0 of `$6000..=$7FFF`.
 enum BankingMode {
     Rom,
     Ram,
 }
 
-/// Represents an MBC1 memory bank controller.
+/// An MBC1 controller with optional battery-backed external RAM.
 pub struct Mbc1 {
     has_battery: bool,
     rom_bank_low: u8,
@@ -58,6 +69,8 @@ impl Mbc1 {
         }
     }
 
+    /// Computes byte offsets for the fixed (`$0000..=$3FFF`) and switchable
+    /// (`$4000..=$7FFF`) ROM windows, taking the banking mode into account.
     fn get_rom_offsets(&self) -> (usize, usize) {
         let high_bits = self.bank_high << 5;
         let low_bits = self.rom_bank_low;
@@ -122,6 +135,8 @@ impl Mbc for Mbc1 {
         }
     }
 
+    /// Reads RAM from the selected bank (bank 0 in ROM mode), returning `0xFF`
+    /// when RAM is disabled or absent. Addresses wrap within installed RAM.
     fn read_ram(&self, address: u16) -> u8 {
         if !self.ram_enabled || self.ram.is_empty() {
             return 0xFF;
@@ -134,6 +149,7 @@ impl Mbc for Mbc1 {
         self.ram[ram_address]
     }
 
+    /// Writes RAM at the selected bank; ignored when RAM is disabled or absent.
     fn write_ram(&mut self, address: u16, value: u8) {
         if !self.ram_enabled || self.ram.is_empty() {
             return;
@@ -154,6 +170,7 @@ impl Mbc for Mbc1 {
         self.ram_enabled
     }
 
+    /// Returns RAM bank 0 in ROM mode, or `bank_high` in RAM mode.
     fn get_ram_bank(&self) -> u8 {
         match self.banking_mode {
             BankingMode::Rom => 0,
@@ -161,6 +178,7 @@ impl Mbc for Mbc1 {
         }
     }
 
+    /// Returns a copy of RAM for saving if the cartridge has a battery.
     fn get_save_data(&self) -> Option<Vec<u8>> {
         if !self.has_battery || self.ram.is_empty() {
             return None;
@@ -169,6 +187,7 @@ impl Mbc for Mbc1 {
         Some(self.ram.clone())
     }
 
+    /// Loads a save file whose length matches the installed RAM exactly.
     fn load_save_data(&mut self, data: &[u8]) -> bool {
         if !self.has_battery || data.len() != self.ram.len() {
             return false;

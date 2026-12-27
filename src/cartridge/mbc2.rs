@@ -1,6 +1,13 @@
-//! MBC2 memory bank controller implementation.
+//! MBC2 memory bank controller.
 //!
-//! Handles ROM banking and the internal 4-bit RAM of MBC2 cartridges.
+//! Unlike other MBCs, MBC2 control registers are selected by address bit 8
+//! within `$0000..=$3FFF`: writes with A8 clear enable RAM (`(value & 0x0F)
+//! == 0x0A`), and writes with A8 set select the 4-bit ROM bank (`0` is
+//! remapped to `1`).
+//!
+//! MBC2 has 512 bytes of built-in 4-bit RAM mirrored across `$A000..=$BFFF`.
+//! Only the low nibble is stored; reads return `0xF0 | nibble` when enabled
+//! and `0xFF` when disabled.
 
 use crate::{cartridge::mbc::Mbc, memory::map::ROM_BANK_SIZE};
 
@@ -24,7 +31,7 @@ const RAM_READ_MASK: u8 = 0xF0;
 const DEFAULT_ROM_BANK: u8 = 1;
 const RAM_SIZE: usize = 0x0200;
 
-/// Represents an MBC2 memory bank controller.
+/// An MBC2 controller with built-in 512×4-bit RAM and optional battery.
 pub struct Mbc2 {
     has_battery: bool,
     rom_bank: u8,
@@ -64,7 +71,7 @@ impl Mbc for Mbc2 {
         }
     }
 
-    /// Updates the MBC2 state according to a cartridge control write.
+    /// Updates RAM enable or the 4-bit ROM bank based on address bit 8.
     fn write(&mut self, address: u16, value: u8) {
         match address {
             CONTROL_START..=CONTROL_END if address & ADDRESS_BIT_8 == 0 => {
@@ -79,6 +86,8 @@ impl Mbc for Mbc2 {
         }
     }
 
+    /// Reads a 4-bit nibble mirrored every 512 bytes, with upper bits set;
+    /// returns `0xFF` when RAM is disabled.
     fn read_ram(&self, address: u16) -> u8 {
         if !self.ram_enabled {
             return 0xFF;
@@ -88,6 +97,7 @@ impl Mbc for Mbc2 {
         RAM_READ_MASK | (self.ram[index] & RAM_VALUE_MASK)
     }
 
+    /// Stores the low nibble of `value` at the mirrored 512-byte RAM index.
     fn write_ram(&mut self, address: u16, value: u8) {
         if !self.ram_enabled {
             return;
@@ -109,6 +119,7 @@ impl Mbc for Mbc2 {
         0
     }
 
+    /// Returns all 512 bytes of internal RAM if the cartridge has a battery.
     fn get_save_data(&self) -> Option<Vec<u8>> {
         if !self.has_battery || self.ram.is_empty() {
             return None;
@@ -117,6 +128,7 @@ impl Mbc for Mbc2 {
         Some(self.ram.to_vec().clone())
     }
 
+    /// Loads a 512-byte save file into internal RAM.
     fn load_save_data(&mut self, data: &[u8]) -> bool {
         if !self.has_battery || data.len() != self.ram.len() {
             return false;
