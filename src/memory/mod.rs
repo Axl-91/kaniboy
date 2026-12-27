@@ -1,6 +1,11 @@
 //! Game Boy memory system.
 //!
-//! Provides the memory bus and address map used by the CPU to access hardware.
+//! [`MemoryBus`] is the single entry point for CPU reads, writes, and
+//! cycle advancement. It owns the cartridge, PPU, timer, APU, DMA controller,
+//! joypad, serial interface, WRAM, HRAM, and interrupt flag/enable registers,
+//! routing each address according to [`map`]. Each call to
+//! [`MemoryBus::tick`] advances every time-driven component by one T-cycle in
+//! hardware order (timer, PPU, APU, DMA).
 
 pub mod bus;
 pub mod map;
