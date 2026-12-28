@@ -1,3 +1,8 @@
+//! APU channel 2 (pulse square wave with envelope, no sweep).
+//!
+//! Implements NR21-NR24 behavior: duty/length, volume envelope, frequency
+//! timer, trigger semantics, and DMG register read masks.
+
 use crate::apu::{length_counter::LengthCounter, pulse};
 
 pub(super) const NR21_ADDRESS: u16 = 0xFF16;

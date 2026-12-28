@@ -1,6 +1,13 @@
+//! Shared pulse-channel helpers (duty waveform and frequency timer).
+//!
+//! Used by CH1/CH2 to decode NRxx frequency/duty registers and advance the
+//! duty-step timer that produces the square-wave output.
+
 const FREQUENCY_TIMER_MULTIPLIER: u16 = 4;
 
+/// Maximum 11-bit pulse frequency value.
 pub(super) const FREQUENCY_MAX: u16 = 0x07FF;
+/// Number of duty waveform steps per cycle.
 pub(super) const DUTY_STEPS: u8 = 8;
 
 const FREQUENCY_HIGH_MASK: u8 = 0b0000_0111;

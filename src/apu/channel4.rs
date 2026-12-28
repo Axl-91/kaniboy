@@ -1,3 +1,9 @@
+//! APU channel 4 (noise / LFSR).
+//!
+//! Implements NR41-NR44 behavior: length counter, volume envelope, polynomial
+//! counter (7/15-bit LFSR modes), frequency timer, trigger semantics, and DMG
+//! register read masks.
+
 use crate::apu::envelope;
 use crate::apu::length_counter::LengthCounter;
 

@@ -1,8 +1,18 @@
-//! Game Boy Audio Processing Unit (APU) implementation.
+//! Game Boy DMG Audio Processing Unit (APU).
 //!
-//! Generates audio by managing the sound channels and their timing.
-//! Coordinates channel updates through the frame sequencer and provides
-//! the interface for audio register access.
+//! The APU owns the four sound channels (CH1 pulse+sweep, CH2 pulse, CH3 wave,
+//! CH4 noise), the frame sequencer, and the NR50/NR51 mixer registers. It is
+//! ticked once per T-cycle by the memory bus.
+//!
+//! Timing/quirks modeled here:
+//! - The frame sequencer advances every 8192 T-cycles and clocks length,
+//!   envelope, and sweep units on the DMG step pattern.
+//! - NR52 powers the APU on/off; disabling clears channel registers and
+//!   NR50/NR51 but preserves wave RAM, while re-enabling resets the sequencer
+//!   phase as on DMG power-on.
+//! - While powered off, only length-counter writes (NRx1/NR41) are accepted.
+//! - Samples are downsampled to 44.1 kHz stereo `f32` pairs and buffered for
+//!   the frontend.
 
 mod channel1;
 mod channel2;
@@ -77,7 +87,7 @@ pub struct Apu {
 
 impl Apu {
     /// State at power-on: the APU is off with every register cleared.
-    /// Bootix (or any boot ROM) switches it on through NR52.
+    /// A boot ROM (or software) switches it on through NR52.
     pub fn power_on() -> Self {
         Self {
             enabled: false,

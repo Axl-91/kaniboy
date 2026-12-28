@@ -1,3 +1,8 @@
+//! Shared volume envelope helpers for pulse/noise channels (NRx2 semantics).
+//!
+//! Includes DAC-enable detection, period/trigger handling, envelope clocking,
+//! and the "zombie mode" volume adjustments applied by mid-active NRx2 writes.
+
 const DAC_MASK: u8 = 0xF8;
 const DIRECTION_MASK: u8 = 0b0000_1000;
 const PERIOD_MASK: u8 = 0b0000_0111;

@@ -1,3 +1,10 @@
+//! APU frame sequencer (8192 T-cycle step clock).
+//!
+//! The sequencer advances one step every 8192 T-cycles (8 steps total) and is
+//! used by the APU to clock length, sweep, and envelope units on DMG's schedule.
+//! Its phase follows the system divider, so `tick()` keeps running even when
+//! the APU is powered off; only the step position is reset on power-on.
+
 const FRAME_SEQUENCER_PERIOD: u16 = 8192;
 const FRAME_SEQUENCER_STEPS: u8 = 8;
 
@@ -5,6 +12,7 @@ const FRAME_SEQUENCER_STEPS: u8 = 8;
 /// step 0, which clocks the length counters.
 const POWER_ON_STEP: u8 = FRAME_SEQUENCER_STEPS - 1;
 
+/// 8-step APU frame sequencer.
 pub(super) struct FrameSequencer {
     cycles: u16,
     step: u8,

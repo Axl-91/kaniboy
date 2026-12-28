@@ -1,5 +1,13 @@
+//! Shared APU length counter.
+//!
+//! Each channel has a length counter that counts down when clocked by the frame
+//! sequencer. When it reaches zero the channel is disabled. Writing NRx1 loads
+//! `max_length - value`; a trigger reloads a zero counter to `max_length`.
+
+/// Default maximum length for pulse/noise channels (64 steps).
 pub(super) const LENGTH_COUNTER_MAX: u16 = 64;
 
+/// Countdown length counter used by APU channels.
 pub(super) struct LengthCounter {
     max_length: u16,
     counter: u16,

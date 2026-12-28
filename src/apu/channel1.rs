@@ -1,3 +1,8 @@
+//! APU channel 1 (pulse square wave with sweep and envelope).
+//!
+//! Implements NR10-NR14, including sweep negate/reload quirks and trigger
+//! interactions with the length counter on frame-sequencer length steps.
+
 use crate::apu::{envelope, length_counter::LengthCounter, pulse};
 
 const NR10_ADDRESS: u16 = 0xFF10;

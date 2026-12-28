@@ -1,3 +1,9 @@
+//! APU channel 3 (programmable wave).
+//!
+//! Implements NR30-NR34 and wave RAM (`$FF30-$FF3F`) access. Wave RAM reads
+//! while the channel is active expose the currently accessed sample window on
+//! DMG; trigger timing also models the DMG retrigger/corruption behavior.
+
 use crate::apu::length_counter::LengthCounter;
 use crate::apu::pulse;
 
