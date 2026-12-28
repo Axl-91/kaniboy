@@ -188,7 +188,10 @@ mod interrupt_transition {
         let mut joypad = joypad_with_select(0x10); // action selected
 
         assert!(joypad.press(Button::A));
-        assert!(!joypad.press(Button::A), "already pressed: no new transition");
+        assert!(
+            !joypad.press(Button::A),
+            "already pressed: no new transition"
+        );
     }
 
     #[test]
