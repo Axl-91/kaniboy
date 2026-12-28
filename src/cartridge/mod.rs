@@ -240,183 +240,198 @@ impl Cartridge {
 
 #[cfg(test)]
 mod tests {
-    use super::mbc1::{
-        BANK_HIGH_END, BANK_HIGH_START, BANKING_MODE_END, BANKING_MODE_START, RAM_ENABLE_END,
-        RAM_ENABLE_START, RAM_ENABLE_VALUE,
-    };
+    use super::mbc1::{BANK_HIGH_START, BANKING_MODE_START, RAM_ENABLE_START, RAM_ENABLE_VALUE};
     use crate::memory::map::ROM_BANK_SIZE;
 
     use super::*;
-    use rand::RngExt;
 
-    fn create_test_cartridge(rom: Option<Vec<u8>>, ram_size: usize) -> Cartridge {
-        let mbc = create_mbc1(false, ram_size);
-        match rom {
-            Some(rom) => Cartridge::new(rom, mbc),
-            None => Cartridge::new(vec![0; ROM_BANK_SIZE * 4], mbc),
+    fn test_cartridge(rom: Option<Vec<u8>>, ram_size: usize) -> Cartridge {
+        Cartridge::new(
+            rom.unwrap_or_else(|| vec![0; ROM_BANK_SIZE * 4]),
+            create_mbc1(false, ram_size),
+        )
+    }
+
+    fn pattern(offset: usize) -> u8 {
+        (offset as u8).wrapping_mul(0x2B).wrapping_add(0x17)
+    }
+
+    /// Temporary ROM (and sibling `.sav`) removed automatically on drop.
+    struct TempRom(PathBuf);
+
+    impl TempRom {
+        fn new(name: &str, rom: &[u8]) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("kaniboy_cart_{}_{name}.gb", std::process::id()));
+            fs::write(&path, rom).expect("write temporary ROM");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn save_path(&self) -> PathBuf {
+            self.0.with_extension("sav")
         }
     }
 
-    fn create_temp_rom(rom: &[u8]) -> std::path::PathBuf {
-        let mut rng = rand::rng();
-        let filename = format!("gbe_test_{:016x}.gb", rng.random::<u64>());
-        let path = std::env::temp_dir().join(filename);
+    impl Drop for TempRom {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+            let _ = fs::remove_file(self.save_path());
+        }
+    }
 
-        fs::write(&path, rom).unwrap();
-
-        path
+    fn header_rom(mbc_type: u8, ram_code: u8) -> Vec<u8> {
+        let mut rom = vec![0; ROM_BANK_SIZE * 2];
+        for (offset, byte) in rom.iter_mut().enumerate() {
+            *byte = pattern(offset);
+        }
+        rom[0x134..=0x143].fill(0); // empty title
+        rom[CARTRIDGE_TYPE_ADDRESS] = mbc_type;
+        rom[RAM_SIZE_CODE_ADDRESS] = ram_code;
+        rom
     }
 
     mod rom {
         use super::*;
 
         #[test]
-        fn read_rom() {
-            let mut rng = rand::rng();
+        fn reads_fixed_and_switchable_banks() {
+            let mut rom = vec![0; ROM_BANK_SIZE * 4];
+            for (bank, chunk) in rom.chunks_mut(ROM_BANK_SIZE).enumerate() {
+                chunk.fill(bank as u8 + 1);
+            }
+            let mut cartridge = test_cartridge(Some(rom), 0);
 
-            let rom_size = (CARTRIDGE_ROM_END - CARTRIDGE_ROM_START + 1) as usize;
-            let mut rom = vec![0; rom_size];
+            assert_eq!(cartridge.read(CARTRIDGE_ROM_START), 1);
+            assert_eq!(cartridge.read(0x3FFF), 1);
+            assert_eq!(cartridge.read(0x4000), 2);
 
-            let address: u16 = rng.random_range(CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END);
-            let value: u8 = rng.random();
+            cartridge.write(0x2000, 3);
+            assert_eq!(cartridge.read(0x4000), 4);
+            assert_eq!(cartridge.read(CARTRIDGE_ROM_END), 4);
+            assert_eq!(cartridge.read(CARTRIDGE_ROM_START), 1);
+        }
 
-            rom[address as usize] = value;
+        #[test]
+        fn small_rom_wraps_mbc_offsets() {
+            let cartridge = test_cartridge(Some(vec![0xAA, 0xBB]), 0);
 
-            let cartridge = create_test_cartridge(Some(rom), RAM_BANK_SIZE);
-
-            assert_eq!(cartridge.read(address), value);
+            assert_eq!(cartridge.read(0x0000), 0xAA);
+            assert_eq!(cartridge.read(0x0001), 0xBB);
+            assert_eq!(cartridge.read(0x4000), 0xAA);
+            assert_eq!(cartridge.read(CARTRIDGE_ROM_END), 0xBB);
         }
     }
+
     mod ram {
         use super::*;
 
         #[test]
-        fn read_ram_when_enabled() {
-            let mut rng = rand::rng();
+        fn disabled_ram_reads_ff_and_ignores_writes() {
+            let mut cartridge = test_cartridge(None, RAM_BANK_SIZE);
 
-            let address: u16 = rng.random_range(CARTRIDGE_RAM_START..=CARTRIDGE_RAM_END);
-            let value: u8 = rng.random();
-
-            let mut cartridge = create_test_cartridge(None, RAM_BANK_SIZE);
-            let enable_ram_address = rng.random_range(RAM_ENABLE_START..=RAM_ENABLE_END);
-
-            cartridge.write(enable_ram_address, RAM_ENABLE_VALUE);
-            cartridge.write(address, value);
-
-            assert_eq!(cartridge.read(address), value);
+            cartridge.write(CARTRIDGE_RAM_START, 0x5A);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0xFF);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_END), 0xFF);
         }
 
         #[test]
-        fn write_ram_is_ignored_when_disabled() {
-            let mut rng = rand::rng();
+        fn enabled_ram_roundtrip_and_preserved_when_disabled() {
+            let mut cartridge = test_cartridge(None, RAM_BANK_SIZE);
 
-            let address: u16 = rng.random_range(CARTRIDGE_RAM_START..=CARTRIDGE_RAM_END);
-            let value: u8 = rng.random();
+            cartridge.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            cartridge.write(CARTRIDGE_RAM_START, 0x5A);
+            cartridge.write(CARTRIDGE_RAM_END, 0xA5);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0x5A);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_END), 0xA5);
 
-            let mut cartridge = create_test_cartridge(None, RAM_BANK_SIZE);
+            cartridge.write(RAM_ENABLE_START, 0x00);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0xFF);
 
-            cartridge.write(address, value);
-
-            assert_eq!(cartridge.read(address), 0xFF);
+            cartridge.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0x5A);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_END), 0xA5);
         }
 
         #[test]
-        fn read_ram_returns_disabled_value_when_disabled() {
-            let mut rng = rand::rng();
+        fn ram_banks_are_independent_in_ram_mode() {
+            let mut cartridge = test_cartridge(None, RAM_BANK_SIZE * 4);
 
-            let address: u16 = rng.random_range(CARTRIDGE_RAM_START..=CARTRIDGE_RAM_END);
+            cartridge.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            cartridge.write(BANKING_MODE_START, 0x01);
 
-            let cartridge = create_test_cartridge(None, RAM_BANK_SIZE);
+            cartridge.write(BANK_HIGH_START, 0);
+            cartridge.write(CARTRIDGE_RAM_START, 0x11);
+            cartridge.write(BANK_HIGH_START, 1);
+            cartridge.write(CARTRIDGE_RAM_START, 0x22);
 
-            assert_eq!(cartridge.read(address), 0xFF);
+            cartridge.write(BANK_HIGH_START, 0);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0x11);
+            cartridge.write(BANK_HIGH_START, 1);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0x22);
         }
 
         #[test]
-        fn ram_content_is_preserved_when_disabled() {
-            let mut rng = rand::rng();
+        fn rom_mode_always_uses_ram_bank_zero() {
+            let mut cartridge = test_cartridge(None, RAM_BANK_SIZE * 4);
 
-            let address: u16 = rng.random_range(CARTRIDGE_RAM_START..=CARTRIDGE_RAM_END);
-            let value: u8 = rng.random();
+            cartridge.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            cartridge.write(BANK_HIGH_START, 2);
+            cartridge.write(CARTRIDGE_RAM_START, 0x77);
+            cartridge.write(BANK_HIGH_START, 0);
 
-            let mut cartridge = create_test_cartridge(None, RAM_BANK_SIZE);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), 0x77);
+        }
+    }
 
-            let enable_ram_address = rng.random_range(RAM_ENABLE_START..=RAM_ENABLE_END);
+    mod header_selection {
+        use super::*;
 
-            cartridge.write(enable_ram_address, RAM_ENABLE_VALUE);
-            cartridge.write(address, value);
+        #[test]
+        fn select_ram_size_maps_header_codes() {
+            let codes = [
+                (0x00, 0),
+                (0x01, RAM_BANK_SIZE / 4),
+                (0x02, RAM_BANK_SIZE),
+                (0x03, RAM_BANK_SIZE * 4),
+                (0x04, RAM_BANK_SIZE * 16),
+                (0x05, RAM_BANK_SIZE * 8),
+                (0xFF, 0),
+            ];
 
-            assert_eq!(cartridge.read(address), value);
-
-            cartridge.write(enable_ram_address, 0x00);
-
-            assert_eq!(cartridge.read(address), 0xFF);
-
-            cartridge.write(enable_ram_address, RAM_ENABLE_VALUE);
-
-            assert_eq!(cartridge.read(address), value);
+            for (code, expected) in codes {
+                assert_eq!(select_ram_size(code), expected, "code {code:#04X}");
+            }
         }
 
         #[test]
-        fn ram_banks_have_independent_content() {
-            let mut rng = rand::rng();
+        fn select_mbc_maps_supported_types_and_rejects_others() {
+            for code in [
+                ROM_ONLY, 0x01, 0x02, 0x03, 0x05, 0x06, 0x11, 0x12, 0x13, 0x19, 0x1A, 0x1B, 0x1C,
+                0x1D, 0x1E,
+            ] {
+                assert!(
+                    select_mbc(code, RAM_BANK_SIZE).is_ok(),
+                    "type {code:#04X} should be supported"
+                );
+            }
 
-            let address: u16 = rng.random_range(CARTRIDGE_RAM_START..=CARTRIDGE_RAM_END);
-            let value_bank_0: u8 = rng.random();
-            let value_bank_1: u8 = rng.random();
+            for code in [0x03, 0x06, 0x13, 0x1B, 0x1E] {
+                assert!(select_mbc(code, RAM_BANK_SIZE).unwrap().has_battery());
+            }
+            for code in [0x00, 0x01, 0x02, 0x05, 0x11, 0x12, 0x19] {
+                assert!(!select_mbc(code, RAM_BANK_SIZE).unwrap().has_battery());
+            }
 
-            let ram_size = RAM_BANK_SIZE * 4;
-            let mut cartridge = create_test_cartridge(None, ram_size);
-
-            let enable_ram_address = rng.random_range(RAM_ENABLE_START..=RAM_ENABLE_END);
-            let banking_mode_address = rng.random_range(BANKING_MODE_START..=BANKING_MODE_END);
-            let bank_high_address = rng.random_range(BANK_HIGH_START..=BANK_HIGH_END);
-
-            cartridge.write(enable_ram_address, RAM_ENABLE_VALUE);
-
-            // Select RAM banking mode.
-            cartridge.write(banking_mode_address, 0x01);
-
-            // Select bank 0.
-            cartridge.write(bank_high_address, 0);
-            cartridge.write(address, value_bank_0);
-
-            // Select bank 1.
-            cartridge.write(bank_high_address, 1);
-            cartridge.write(address, value_bank_1);
-
-            // Bank 0 must keep its own value.
-            cartridge.write(bank_high_address, 0);
-            assert_eq!(cartridge.read(address), value_bank_0);
-
-            // Bank 1 must keep its own value.
-            cartridge.write(bank_high_address, 1);
-            assert_eq!(cartridge.read(address), value_bank_1);
-        }
-
-        #[test]
-        fn ram_uses_bank_zero_in_rom_banking_mode() {
-            let mut rng = rand::rng();
-
-            let address: u16 = rng.random_range(CARTRIDGE_RAM_START..=CARTRIDGE_RAM_END);
-            let value: u8 = rng.random();
-            let bank: u8 = rng.random_range(1..=0x03);
-
-            let ram_size = RAM_BANK_SIZE * 4;
-            let mut cartridge = create_test_cartridge(None, ram_size);
-
-            let enable_ram_address = rng.random_range(RAM_ENABLE_START..=RAM_ENABLE_END);
-            let bank_high_address = rng.random_range(BANK_HIGH_START..=BANK_HIGH_END);
-
-            cartridge.write(enable_ram_address, RAM_ENABLE_VALUE);
-
-            // ROM banking mode is the initial mode.
-            cartridge.write(bank_high_address, bank);
-            cartridge.write(address, value);
-
-            // RAM must still use bank 0.
-            cartridge.write(bank_high_address, 0);
-
-            assert_eq!(cartridge.read(address), value);
+            for code in [0x0F, 0x10, 0x20, 0x22, 0xFF] {
+                let error = select_mbc(code, RAM_BANK_SIZE)
+                    .err()
+                    .expect("unsupported type must fail");
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            }
         }
     }
 
@@ -424,42 +439,83 @@ mod tests {
         use super::*;
 
         #[test]
-        fn loads_rom_from_file() {
-            let mut rng = rand::rng();
+        fn loads_rom_and_title_from_file() {
+            let mut rom = header_rom(0x01, 0x02);
+            rom[0x134..0x134 + 7].copy_from_slice(b"KANIBOY");
+            let file = TempRom::new("loads", &rom);
 
-            let address: u16 = rng.random_range(CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END);
-            let value: u8 = rng.random();
+            let cartridge = Cartridge::from_file(file.path()).unwrap();
 
-            let mut rom = vec![0; ROM_BANK_SIZE * 2];
-            rom[address as usize] = value;
-
-            let path = create_temp_rom(&rom);
-
-            let cartridge = Cartridge::from_file(&path).unwrap();
-
-            assert_eq!(cartridge.read(address), value);
-
-            fs::remove_file(path).unwrap();
+            assert_eq!(cartridge.get_title(), "KANIBOY");
+            assert_eq!(cartridge.read(CARTRIDGE_ROM_START), pattern(0));
+            assert_eq!(cartridge.read(0x4000), pattern(0x4000));
         }
 
         #[test]
-        fn selects_ram_size_from_header() {
-            let ram_size_codes = [
-                (0x00, 0),
-                (0x01, RAM_BANK_SIZE / 4),
-                (0x02, RAM_BANK_SIZE),
-                (0x03, RAM_BANK_SIZE * 4),
-                (0x04, RAM_BANK_SIZE * 16),
-                (0x05, RAM_BANK_SIZE * 8),
-            ];
+        fn rejects_too_small_rom_missing_file_and_unsupported_type() {
+            let small = TempRom::new("small", &[0; RAM_SIZE_CODE_ADDRESS]);
+            let error = Cartridge::from_file(small.path()).err().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
-            for (code, expected_size) in ram_size_codes {
-                assert_eq!(
-                    select_ram_size(code),
-                    expected_size,
-                    "Unexpected RAM size for header code {code:#04X}"
-                );
-            }
+            let missing = std::env::temp_dir()
+                .join(format!("kaniboy_cart_{}_missing.gb", std::process::id()));
+            let error = Cartridge::from_file(missing).err().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+            let unsupported = TempRom::new("unsupported", &header_rom(0x0F, 0x02));
+            let error = Cartridge::from_file(unsupported.path()).err().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+
+        #[test]
+        fn loads_existing_save_and_rejects_wrong_size_save() {
+            let rom = header_rom(0x03, 0x02); // MBC1 + RAM + battery, 8 KiB RAM
+            let file = TempRom::new("load_save", &rom);
+            let save_data: Vec<u8> = (0..RAM_BANK_SIZE).map(|i| pattern(i)).collect();
+            fs::write(file.save_path(), &save_data).unwrap();
+
+            let mut cartridge = Cartridge::from_file(file.path()).unwrap();
+            cartridge.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            assert_eq!(cartridge.read(CARTRIDGE_RAM_START), save_data[0]);
+            assert_eq!(
+                cartridge.read(CARTRIDGE_RAM_END),
+                save_data[RAM_BANK_SIZE - 1]
+            );
+
+            fs::write(file.save_path(), &save_data[..RAM_BANK_SIZE - 1]).unwrap();
+            let error = Cartridge::from_file(file.path()).err().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+
+        #[test]
+        fn battery_save_roundtrip_and_skips_non_battery() {
+            let file = TempRom::new("roundtrip", &header_rom(0x03, 0x02));
+            let mut cartridge = Cartridge::from_file(file.path()).unwrap();
+            cartridge.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            cartridge.write(CARTRIDGE_RAM_START, 0x5A);
+            cartridge.write(CARTRIDGE_RAM_END, 0xA5);
+            cartridge.save().unwrap();
+
+            let saved = fs::read(file.save_path()).unwrap();
+            assert_eq!(saved.len(), RAM_BANK_SIZE);
+            assert_eq!(saved[0], 0x5A);
+            assert_eq!(saved[RAM_BANK_SIZE - 1], 0xA5);
+
+            let reloaded = Cartridge::from_file(file.path()).unwrap();
+            assert_eq!(reloaded.get_title(), "UNTITLED");
+            let mut reloaded = reloaded;
+            reloaded.write(RAM_ENABLE_START, RAM_ENABLE_VALUE);
+            assert_eq!(reloaded.read(CARTRIDGE_RAM_START), 0x5A);
+            assert_eq!(reloaded.read(CARTRIDGE_RAM_END), 0xA5);
+
+            let no_battery = TempRom::new("no_battery", &header_rom(0x02, 0x02));
+            Cartridge::from_file(no_battery.path())
+                .unwrap()
+                .save()
+                .unwrap();
+            assert!(!no_battery.save_path().exists());
+
+            test_cartridge(None, RAM_BANK_SIZE).save().unwrap();
         }
     }
 }
