@@ -7,6 +7,9 @@
 //! This implementation captures the byte written to the serial interface
 //! when a transfer is started. The captured byte can then be retrieved
 //! through [`Serial::take_output`].
+//!
+//! It does not model full serial transfer timing/clocking; it only records the
+//! transferred byte so test ROM output can be observed.
 
 pub struct Serial {
     data: u8,
