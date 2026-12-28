@@ -69,40 +69,95 @@ impl BootRom {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::RngExt;
+    use std::path::PathBuf;
 
-    fn random_data() -> [u8; BOOT_ROM_SIZE] {
-        let mut rng = rand::rng();
-        rng.random()
+    /// Distinct value per address so mis-indexing is detected.
+    fn test_data() -> [u8; BOOT_ROM_SIZE] {
+        core::array::from_fn(|i| (i as u8).wrapping_mul(0x2B).wrapping_add(0x17))
+    }
+
+    struct TempFile(PathBuf);
+
+    impl TempFile {
+        fn new(name: &str, data: &[u8]) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("kaniboy_bootrom_{}_{name}", std::process::id()));
+            fs::write(&path, data).expect("write temporary boot ROM");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
     }
 
     #[test]
-    fn boot_rom_is_enabled_by_default() {
-        let data = random_data();
+    fn enabled_by_default_and_reads_every_address() {
+        let data = test_data();
         let boot_rom = BootRom::new(data);
 
         assert!(boot_rom.is_enabled());
+        for address in 0..BOOT_ROM_SIZE {
+            assert_eq!(boot_rom.read(address as u16), data[address]);
+        }
     }
 
     #[test]
-    fn reads_data_at_address() {
-        let mut rng = rand::rng();
-        let data = random_data();
-        let address = rng.random_range(0..BOOT_ROM_SIZE) as u16;
-        let expected = data[address as usize];
-
-        let boot_rom = BootRom::new(data);
-
-        assert_eq!(boot_rom.read(address), expected);
-    }
-
-    #[test]
-    fn disable_turns_off_boot_rom() {
-        let data = random_data();
+    fn disable_is_permanent_and_preserves_data() {
+        let data = test_data();
         let mut boot_rom = BootRom::new(data);
 
         boot_rom.disable();
+        boot_rom.disable();
 
         assert!(!boot_rom.is_enabled());
+        assert_eq!(boot_rom.read(0), data[0]);
+        assert_eq!(
+            boot_rom.read(BOOT_ROM_SIZE as u16 - 1),
+            data[BOOT_ROM_SIZE - 1]
+        );
+    }
+
+    #[test]
+    fn from_file_loads_exact_size_image() {
+        let data = test_data();
+        let file = TempFile::new("valid", &data);
+
+        let boot_rom = BootRom::from_file(&file.0).expect("valid boot ROM");
+
+        assert!(boot_rom.is_enabled());
+        assert_eq!(boot_rom.read(0), data[0]);
+        assert_eq!(boot_rom.read(0x80), data[0x80]);
+        assert_eq!(
+            boot_rom.read(BOOT_ROM_SIZE as u16 - 1),
+            data[BOOT_ROM_SIZE - 1]
+        );
+    }
+
+    #[test]
+    fn from_file_rejects_wrong_size() {
+        for (name, size) in [
+            ("empty", 0),
+            ("short", BOOT_ROM_SIZE - 1),
+            ("long", BOOT_ROM_SIZE + 1),
+        ] {
+            let file = TempFile::new(name, &vec![0xAA; size]);
+            let error = BootRom::from_file(&file.0)
+                .err()
+                .expect("invalid size must fail");
+            assert_eq!(error.kind(), ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn from_file_propagates_missing_file_error() {
+        let path =
+            std::env::temp_dir().join(format!("kaniboy_bootrom_{}_missing", std::process::id()));
+        let error = BootRom::from_file(path)
+            .err()
+            .expect("missing file must fail");
+        assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 }
