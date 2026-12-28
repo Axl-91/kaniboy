@@ -11,6 +11,9 @@
 //! It does not model full serial transfer timing/clocking; it only records the
 //! transferred byte so test ROM output can be observed.
 
+#[cfg(test)]
+mod tests;
+
 pub struct Serial {
     data: u8,
     control: u8,
@@ -18,7 +21,7 @@ pub struct Serial {
 }
 
 impl Serial {
-    /// Creates a new serial interface with all registers cleared
+    /// Creates a serial interface with `SB = 0`, unused `SC` bits set (`0x7E`),
     /// and no pending output.
     pub(crate) fn new() -> Self {
         Self {
