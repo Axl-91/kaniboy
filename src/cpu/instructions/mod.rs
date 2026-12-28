@@ -198,7 +198,7 @@ pub enum ControlInstruction {
 /// Decodes a primary opcode byte into an [`Instruction`].
 ///
 /// Panics on unmapped opcodes, which on real hardware are invalid/undefined.
-pub fn decode(opcode: u8) -> Instruction {
+pub(crate) fn decode(opcode: u8) -> Instruction {
     match opcode {
         // NOP
         0x00 => Instruction::Nop,
@@ -631,7 +631,7 @@ pub enum CbInstruction {
 }
 
 /// Decodes the second opcode byte following `0xCB` into a [`CbInstruction`].
-pub fn decode_cb(opcode: u8) -> CbInstruction {
+pub(crate) fn decode_cb(opcode: u8) -> CbInstruction {
     match opcode {
         // RLC
         0x00 => CbInstruction::Rotation(CbRotation::Rlc(Register8::B)),

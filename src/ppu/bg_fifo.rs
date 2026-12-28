@@ -11,7 +11,7 @@ pub struct BgFifo {
 }
 
 impl BgFifo {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             pixels: VecDeque::new(),
         }

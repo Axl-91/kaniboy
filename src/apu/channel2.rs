@@ -39,7 +39,7 @@ pub(super) struct Channel2 {
 }
 
 impl Channel2 {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             active: false,
             initial_output_suppressed: false,
@@ -72,7 +72,7 @@ impl Channel2 {
         self.length_counter.set_counter(length);
     }
 
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         match address {
             NR21_ADDRESS => self.nr21 | NR21_READ_MASK,
             NR22_ADDRESS => self.nr22,
@@ -83,7 +83,7 @@ impl Channel2 {
     }
 
     #[cfg(test)]
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         self.write_with_extra_length_clock(address, value, false);
     }
 
@@ -171,11 +171,11 @@ impl Channel2 {
         self.initial_output_suppressed = true;
     }
 
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         self.active
     }
 
-    pub fn clock_envelope(&mut self) {
+    pub(crate) fn clock_envelope(&mut self) {
         super::envelope::clock(
             self.nr22,
             self.active,
@@ -184,7 +184,7 @@ impl Channel2 {
         );
     }
 
-    pub fn clock_length(&mut self) {
+    pub(crate) fn clock_length(&mut self) {
         if !self.length_enabled {
             return;
         }
@@ -194,7 +194,7 @@ impl Channel2 {
         }
     }
 
-    pub fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         let frequency_period = self.get_frequency_period();
 
         pulse::tick(
@@ -210,7 +210,7 @@ impl Channel2 {
         pulse::get_duty_output(self.nr21, self.duty_position)
     }
 
-    pub fn get_output(&self) -> u8 {
+    pub(crate) fn get_output(&self) -> u8 {
         if !self.active || !self.is_dac_enabled() || self.initial_output_suppressed {
             return 0;
         }

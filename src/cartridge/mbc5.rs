@@ -59,7 +59,7 @@ pub struct Mbc5 {
 
 impl Mbc5 {
     /// Creates a new MBC5 with ROM bank 1 selected and RAM disabled.
-    pub fn new(has_battery: bool, ram_size: usize) -> Self {
+    pub(crate) fn new(has_battery: bool, ram_size: usize) -> Self {
         Self {
             has_battery,
             rom_bank: DEFAULT_ROM_BANK,

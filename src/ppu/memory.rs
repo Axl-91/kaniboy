@@ -121,7 +121,7 @@ impl Ppu {
         }
     }
 
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         match address {
             VRAM_START..=VRAM_END => {
                 if self.can_read_vram() {
@@ -161,12 +161,12 @@ impl Ppu {
     }
 
     // This function is for OAM DMA transfer which should not have any restriction
-    pub fn dma_write_oam(&mut self, address: u16, value: u8) {
+    pub(crate) fn dma_write_oam(&mut self, address: u16, value: u8) {
         let offset = (address - OAM_START) as usize;
         self.oam[offset] = value
     }
 
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         match address {
             VRAM_START..=VRAM_END => {
                 if self.can_write_vram() {

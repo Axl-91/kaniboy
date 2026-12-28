@@ -72,7 +72,7 @@ pub(super) struct Channel3 {
 }
 
 impl Channel3 {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             active: false,
 
@@ -113,7 +113,7 @@ impl Channel3 {
         self.t_cycles_since_wave_ram_read < WAVE_RAM_ACCESS_WINDOW_T_CYCLES
     }
 
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         match address {
             NR30_ADDRESS => self.nr30 | NR30_READ_MASK,
             NR31_ADDRESS => NR31_READ_VALUE,
@@ -135,7 +135,7 @@ impl Channel3 {
         }
     }
 
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         self.write_with_extra_length_clock(address, value, false);
     }
 
@@ -216,7 +216,7 @@ impl Channel3 {
         sample & WAVE_SAMPLE_MASK
     }
 
-    pub fn get_output(&self) -> u8 {
+    pub(crate) fn get_output(&self) -> u8 {
         if !self.active {
             return 0;
         }
@@ -232,7 +232,7 @@ impl Channel3 {
         }
     }
 
-    pub fn clock_length(&mut self) {
+    pub(crate) fn clock_length(&mut self) {
         if !self.length_enabled {
             return;
         }
@@ -290,12 +290,12 @@ impl Channel3 {
         self.t_cycles_since_wave_ram_read = WAVE_RAM_ACCESS_BLOCKED_T_CYCLES;
     }
 
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         self.active
     }
 
     /// Advances the channel by one T-cycle.
-    pub fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         if !self.active {
             return;
         }

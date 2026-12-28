@@ -59,7 +59,7 @@ pub struct Joypad {
 
 impl Joypad {
     /// Creates a new joypad with no group selected and no buttons pressed.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             select: BOTH_SELECTED,
             dpad: INACTIVE,
@@ -69,7 +69,7 @@ impl Joypad {
     }
 
     /// Reads the current value of the `P1`/`JOYP` register.
-    pub fn read(&self) -> u8 {
+    pub(crate) fn read(&self) -> u8 {
         0xC0 | (self.select & SELECT_MASK) | self.state
     }
 
@@ -98,7 +98,7 @@ impl Joypad {
     ///
     /// Returns `true` when the visible P10-P13 state creates a new high-to-low
     /// transition, which should request a joypad interrupt.
-    pub fn write(&mut self, value: u8) -> bool {
+    pub(crate) fn write(&mut self, value: u8) -> bool {
         self.select = value & SELECT_MASK;
         self.update_state()
     }
@@ -107,7 +107,7 @@ impl Joypad {
     ///
     /// Returns `true` when this press creates a new high-to-low transition on a
     /// selected input line.
-    pub fn press(&mut self, button: Button) -> bool {
+    pub(crate) fn press(&mut self, button: Button) -> bool {
         let mask = !(1 << button.bit());
 
         if button.is_dpad() {
@@ -120,7 +120,7 @@ impl Joypad {
     }
 
     /// Marks a button as released.
-    pub fn release(&mut self, button: Button) {
+    pub(crate) fn release(&mut self, button: Button) {
         let mask = 1 << button.bit();
 
         if button.is_dpad() {
@@ -133,7 +133,7 @@ impl Joypad {
 
     /// Returns whether any of the currently selected button lines
     /// (P10-P13) reads as pressed.
-    pub fn is_joypad_active(&self) -> bool {
+    pub(crate) fn is_joypad_active(&self) -> bool {
         self.state != INACTIVE
     }
 }

@@ -35,7 +35,7 @@ const SHIFT_CARRY: u8 = 4;
 impl Registers {
     /// State at power-on: everything zeroed, execution starts at `$0000`
     /// (the boot ROM sets up the rest).
-    pub fn power_on() -> Self {
+    pub(crate) fn power_on() -> Self {
         Self {
             a: 0x00,
             f: 0x00,
@@ -53,7 +53,7 @@ impl Registers {
     /// State after the DMG boot ROM hands control to the cartridge
     /// (`AF=01B0`, `BC=0013`, `DE=00D8`, `HL=014D`, `SP=FFFE`, `PC=0100`;
     /// values as documented in Pan Docs).
-    pub fn post_boot() -> Self {
+    pub(crate) fn post_boot() -> Self {
         Self {
             a: 0x01,
             f: 0xB0,
@@ -69,72 +69,72 @@ impl Registers {
     }
 
     /// Default state used when the boot ROM is skipped.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::post_boot()
     }
 
     /// Returns the `A` (accumulator) register.
-    pub fn get_a(&self) -> u8 {
+    pub(crate) fn get_a(&self) -> u8 {
         self.a
     }
 
     /// Sets the `A` (accumulator) register.
-    pub fn set_a(&mut self, value: u8) {
+    pub(crate) fn set_a(&mut self, value: u8) {
         self.a = value
     }
 
     /// Returns the `B` register.
-    pub fn get_b(&self) -> u8 {
+    pub(crate) fn get_b(&self) -> u8 {
         self.b
     }
 
     /// Sets the `B` register.
-    pub fn set_b(&mut self, value: u8) {
+    pub(crate) fn set_b(&mut self, value: u8) {
         self.b = value
     }
 
     /// Returns the `C` register.
-    pub fn get_c(&self) -> u8 {
+    pub(crate) fn get_c(&self) -> u8 {
         self.c
     }
 
-    pub fn set_c(&mut self, value: u8) {
+    pub(crate) fn set_c(&mut self, value: u8) {
         self.c = value
     }
 
-    pub fn get_d(&self) -> u8 {
+    pub(crate) fn get_d(&self) -> u8 {
         self.d
     }
 
-    pub fn set_d(&mut self, value: u8) {
+    pub(crate) fn set_d(&mut self, value: u8) {
         self.d = value
     }
 
-    pub fn get_e(&self) -> u8 {
+    pub(crate) fn get_e(&self) -> u8 {
         self.e
     }
 
-    pub fn set_e(&mut self, value: u8) {
+    pub(crate) fn set_e(&mut self, value: u8) {
         self.e = value
     }
 
-    pub fn get_h(&self) -> u8 {
+    pub(crate) fn get_h(&self) -> u8 {
         self.h
     }
 
-    pub fn set_h(&mut self, value: u8) {
+    pub(crate) fn set_h(&mut self, value: u8) {
         self.h = value
     }
 
-    pub fn get_l(&self) -> u8 {
+    pub(crate) fn get_l(&self) -> u8 {
         self.l
     }
 
-    pub fn set_l(&mut self, value: u8) {
+    pub(crate) fn set_l(&mut self, value: u8) {
         self.l = value
     }
 
-    pub fn get_af(&self) -> u16 {
+    pub(crate) fn get_af(&self) -> u16 {
         ((self.a as u16) << 8) | self.f as u16
     }
 
@@ -142,60 +142,60 @@ impl Registers {
     ///
     /// The low nibble of `F` is stored as given here; `POP AF` masks it to
     /// `0xFFF0` before calling this method so the unused flag bits stay zero.
-    pub fn set_af(&mut self, value: u16) {
+    pub(crate) fn set_af(&mut self, value: u16) {
         self.a = (value >> 8) as u8;
         self.f = (value & 0x00FF) as u8;
     }
 
-    pub fn get_bc(&self) -> u16 {
+    pub(crate) fn get_bc(&self) -> u16 {
         ((self.b as u16) << 8) | self.c as u16
     }
 
-    pub fn set_bc(&mut self, value: u16) {
+    pub(crate) fn set_bc(&mut self, value: u16) {
         self.b = (value >> 8) as u8;
         self.c = (value & 0x00FF) as u8;
     }
 
-    pub fn get_de(&self) -> u16 {
+    pub(crate) fn get_de(&self) -> u16 {
         ((self.d as u16) << 8) | self.e as u16
     }
 
-    pub fn set_de(&mut self, value: u16) {
+    pub(crate) fn set_de(&mut self, value: u16) {
         self.d = (value >> 8) as u8;
         self.e = (value & 0x00FF) as u8;
     }
 
-    pub fn get_hl(&self) -> u16 {
+    pub(crate) fn get_hl(&self) -> u16 {
         ((self.h as u16) << 8) | self.l as u16
     }
 
-    pub fn set_hl(&mut self, value: u16) {
+    pub(crate) fn set_hl(&mut self, value: u16) {
         self.h = (value >> 8) as u8;
         self.l = (value & 0x00FF) as u8;
     }
 
     /// Returns the zero flag (`Z`, bit 7 of `F`).
-    pub fn get_zero(&self) -> bool {
+    pub(crate) fn get_zero(&self) -> bool {
         ((self.f >> SHIFT_ZERO) & 0b1) != 0
     }
 
     /// Returns the subtract flag (`N`, bit 6 of `F`).
-    pub fn get_subtract(&self) -> bool {
+    pub(crate) fn get_subtract(&self) -> bool {
         ((self.f >> SHIFT_SUB) & 0b1) != 0
     }
 
     /// Returns the half-carry flag (`H`, bit 5 of `F`).
-    pub fn get_half_carry(&self) -> bool {
+    pub(crate) fn get_half_carry(&self) -> bool {
         ((self.f >> SHIFT_HCARRY) & 0b1) != 0
     }
 
     /// Returns the carry flag (`C`, bit 4 of `F`).
-    pub fn get_carry(&self) -> bool {
+    pub(crate) fn get_carry(&self) -> bool {
         ((self.f >> SHIFT_CARRY) & 0b1) != 0
     }
 
     /// Sets or clears `Z`, preserving the other flag bits.
-    pub fn set_zero(&mut self, is_enable: bool) {
+    pub(crate) fn set_zero(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_ZERO;
         if is_enable {
             self.f |= mask
@@ -205,7 +205,7 @@ impl Registers {
     }
 
     /// Sets or clears `N`, preserving the other flag bits.
-    pub fn set_subtract(&mut self, is_enable: bool) {
+    pub(crate) fn set_subtract(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_SUB;
         if is_enable {
             self.f |= mask
@@ -215,7 +215,7 @@ impl Registers {
     }
 
     /// Sets or clears `H`, preserving the other flag bits.
-    pub fn set_half_carry(&mut self, is_enable: bool) {
+    pub(crate) fn set_half_carry(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_HCARRY;
         if is_enable {
             self.f |= mask
@@ -225,7 +225,7 @@ impl Registers {
     }
 
     /// Sets or clears `C`, preserving the other flag bits.
-    pub fn set_carry(&mut self, is_enable: bool) {
+    pub(crate) fn set_carry(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_CARRY;
         if is_enable {
             self.f |= mask
@@ -233,19 +233,19 @@ impl Registers {
             self.f &= !mask
         }
     }
-    pub fn get_pc(&self) -> u16 {
+    pub(crate) fn get_pc(&self) -> u16 {
         self.pc
     }
 
-    pub fn set_pc(&mut self, value: u16) {
+    pub(crate) fn set_pc(&mut self, value: u16) {
         self.pc = value;
     }
 
-    pub fn get_sp(&self) -> u16 {
+    pub(crate) fn get_sp(&self) -> u16 {
         self.sp
     }
 
-    pub fn set_sp(&mut self, value: u16) {
+    pub(crate) fn set_sp(&mut self, value: u16) {
         self.sp = value;
     }
 }

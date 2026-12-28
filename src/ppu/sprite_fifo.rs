@@ -58,7 +58,7 @@ impl SpriteFifo {
         self.pixels.pop_front()
     }
 
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.pixels = create_pixels_queue();
     }
 

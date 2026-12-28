@@ -55,7 +55,7 @@ pub struct Mbc3 {
 
 impl Mbc3 {
     /// Creates an MBC3 with the RAM size specified by the cartridge header.
-    pub fn new(has_battery: bool, ram_size: usize) -> Self {
+    pub(crate) fn new(has_battery: bool, ram_size: usize) -> Self {
         Self {
             has_battery,
             rom_bank: DEFAULT_ROM_BANK,

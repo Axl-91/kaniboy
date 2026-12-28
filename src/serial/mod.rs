@@ -20,7 +20,7 @@ pub struct Serial {
 impl Serial {
     /// Creates a new serial interface with all registers cleared
     /// and no pending output.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             data: 0,
             control: 0x7E,
@@ -29,17 +29,17 @@ impl Serial {
     }
 
     /// Reads the serial transfer data register (SB).
-    pub fn read_data(&self) -> u8 {
+    pub(crate) fn read_data(&self) -> u8 {
         self.data
     }
 
     /// Reads the serial transfer control register (SC).
-    pub fn read_control(&self) -> u8 {
+    pub(crate) fn read_control(&self) -> u8 {
         self.control
     }
 
     /// Writes a value to the serial transfer data register (SB).
-    pub fn write_data(&mut self, value: u8) {
+    pub(crate) fn write_data(&mut self, value: u8) {
         // panic!();
         self.data = value;
     }
@@ -48,7 +48,7 @@ impl Serial {
     ///
     /// If bit 7 is set, a serial transfer is started and the current
     /// value of the data register is made available as output.
-    pub fn write_control(&mut self, value: u8) {
+    pub(crate) fn write_control(&mut self, value: u8) {
         self.control = value;
 
         // Check if bit 7 is active.
@@ -62,7 +62,7 @@ impl Serial {
     ///
     /// Returns `Some(byte)` when a new byte has been produced by a
     /// serial transfer, or `None` when there is no pending output.
-    pub fn take_output(&mut self) -> Option<u8> {
+    pub(crate) fn take_output(&mut self) -> Option<u8> {
         self.output.take()
     }
 }

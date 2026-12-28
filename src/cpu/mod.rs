@@ -64,7 +64,7 @@ pub struct Cpu {
 impl Cpu {
     /// Creates a CPU using power-on registers when a boot ROM is enabled, or
     /// DMG post-boot registers (`PC = $0100`) otherwise.
-    pub fn new(bus: MemoryBus) -> Self {
+    pub(crate) fn new(bus: MemoryBus) -> Self {
         let registers = if bus.is_boot_rom_enabled() {
             Registers::power_on()
         } else {
@@ -84,32 +84,32 @@ impl Cpu {
     }
 
     /// Returns the completed 160×144 shade-index framebuffer from the PPU.
-    pub fn get_framebuffer(&self) -> &[u8] {
+    pub(crate) fn get_framebuffer(&self) -> &[u8] {
         self.bus.get_framebuffer()
     }
 
     /// Drains queued stereo audio samples from the APU.
-    pub fn take_audio_samples(&mut self) -> Vec<(f32, f32)> {
+    pub(crate) fn take_audio_samples(&mut self) -> Vec<(f32, f32)> {
         self.bus.take_audio_samples()
     }
 
     /// Persists battery-backed cartridge RAM, if any.
-    pub fn save(&self) -> io::Result<()> {
+    pub(crate) fn save(&self) -> io::Result<()> {
         self.bus.save()
     }
 
     /// Reads a byte from the bus without ticking any hardware clocks.
-    pub fn peek(&self, address: u16) -> u8 {
+    pub(crate) fn peek(&self, address: u16) -> u8 {
         self.bus.read(address)
     }
 
     /// Reports a button press to the joypad on the bus.
-    pub fn joypad_press(&mut self, button: Button) {
+    pub(crate) fn joypad_press(&mut self, button: Button) {
         self.bus.joypad_press(button)
     }
 
     /// Reports a button release to the joypad on the bus.
-    pub fn joypad_release(&mut self, button: Button) {
+    pub(crate) fn joypad_release(&mut self, button: Button) {
         self.bus.joypad_release(button)
     }
 
@@ -160,7 +160,7 @@ impl Cpu {
     }
 
     /// Returns the total number of T-cycles produced by CPU-ticked operations.
-    pub fn get_total_ticks(&self) -> u64 {
+    pub(crate) fn get_total_ticks(&self) -> u64 {
         self.total_t_cycles
     }
 
@@ -274,7 +274,7 @@ impl Cpu {
     }
 
     /// Takes the next captured serial byte from the bus, if any.
-    pub fn take_serial_output(&mut self) -> Option<u8> {
+    pub(crate) fn take_serial_output(&mut self) -> Option<u8> {
         self.bus.take_serial_output()
     }
 
@@ -282,7 +282,7 @@ impl Cpu {
     ///
     /// Priority: `STOP` (0 cycles) → `HALT` wait/wake → enabled interrupt with
     /// `IE & IF != 0` → fetch, decode, and execute one instruction.
-    pub fn step(&mut self) -> u8 {
+    pub(crate) fn step(&mut self) -> u8 {
         let pc = self.registers.get_pc();
         debug!(
             target: "CPU",

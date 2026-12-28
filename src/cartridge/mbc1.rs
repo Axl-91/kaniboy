@@ -58,7 +58,7 @@ pub struct Mbc1 {
 
 impl Mbc1 {
     /// Creates a new MBC1 with ROM banking mode and the default ROM bank selected.
-    pub fn new(has_battery: bool, ram_size: usize) -> Self {
+    pub(crate) fn new(has_battery: bool, ram_size: usize) -> Self {
         Self {
             has_battery,
             rom_bank_low: 1,

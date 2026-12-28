@@ -28,7 +28,7 @@ pub enum Interruption {
 
 impl Interruption {
     /// Returns the interrupt handler vector in high memory (`$0040..=$0060`).
-    pub fn vector(&self) -> u16 {
+    pub(crate) fn vector(&self) -> u16 {
         match self {
             Interruption::VBlank => 0x0040,
             Interruption::LcdStat => 0x0048,
@@ -38,7 +38,7 @@ impl Interruption {
         }
     }
     /// Returns the bit index in `IE`/`IF`, which also defines priority order.
-    pub fn bit(&self) -> u8 {
+    pub(crate) fn bit(&self) -> u8 {
         match self {
             Interruption::VBlank => 0,
             Interruption::LcdStat => 1,
@@ -48,7 +48,7 @@ impl Interruption {
         }
     }
     /// Returns the 20 T-cycles (5 M-cycles) spent dispatching any interrupt.
-    pub fn t_cycles(&self) -> u8 {
+    pub(crate) fn t_cycles(&self) -> u8 {
         20
     }
 }

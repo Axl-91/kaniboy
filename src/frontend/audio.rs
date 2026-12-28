@@ -23,7 +23,7 @@ pub struct AudioOutput {
 
 impl AudioOutput {
     /// Initializes the default audio output stream and sample ring buffer.
-    pub fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let host = cpal::default_host();
 
         let device = host
@@ -87,7 +87,7 @@ impl AudioOutput {
 
     /// Queues stereo samples for playback; drops remaining samples if the
     /// buffer is full (non-blocking).
-    pub fn push_samples(&mut self, samples: Vec<(f32, f32)>) {
+    pub(crate) fn push_samples(&mut self, samples: Vec<(f32, f32)>) {
         for sample in samples {
             if self.producer.push(sample).is_err() {
                 // The buffer is full; discard samples rather than blocking.

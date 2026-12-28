@@ -140,7 +140,7 @@ impl Ppu {
     /// State at power-on: LCD off and every register cleared. This mirrors
     /// what `turn_off()` leaves behind, so turning the LCD on from here
     /// goes through `turn_on()` like it does for a game.
-    pub fn power_on() -> Self {
+    pub(crate) fn power_on() -> Self {
         Self {
             // PPU registers
             lcdc: 0x00,
@@ -199,7 +199,7 @@ impl Ppu {
 
     /// State after the DMG boot ROM hands control to the cartridge: LCD on,
     /// BG enabled, default palette. Used when the boot ROM is skipped.
-    pub fn post_boot() -> Self {
+    pub(crate) fn post_boot() -> Self {
         Self {
             lcdc: 0x91,
             stat: 0x85,
@@ -209,7 +209,7 @@ impl Ppu {
         }
     }
 
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::post_boot()
     }
 
@@ -424,7 +424,7 @@ impl Ppu {
     ///   FIFOs/fetchers/OAM searcher and preparing SCX discard.
     /// - `Drawing` transitions to `HBlank` and records the remaining
     ///   HBlank duration for the scanline.
-    pub fn advance_mode(&mut self) {
+    pub(crate) fn advance_mode(&mut self) {
         match self.mode {
             PpuMode::HBlank => {
                 if self.window_active {
@@ -503,7 +503,7 @@ impl Ppu {
     /// a VBlank interrupt.
     ///
     /// Returns the interrupts generated during this T-cycle.
-    pub fn tick(&mut self) -> PpuInterruptions {
+    pub(crate) fn tick(&mut self) -> PpuInterruptions {
         let mut ppu_interruptions = PpuInterruptions::default();
 
         if !self.is_lcd_enabled() {
@@ -552,7 +552,7 @@ impl Ppu {
         std::mem::swap(&mut self.front_buffer, &mut self.back_buffer);
     }
 
-    pub fn get_framebuffer(&self) -> &[u8] {
+    pub(crate) fn get_framebuffer(&self) -> &[u8] {
         &self.front_buffer
     }
 }

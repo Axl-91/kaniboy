@@ -51,22 +51,22 @@ pub enum CartridgeMbc {
 }
 
 /// Creates an MBC1 with the given battery flag and external RAM size in bytes.
-pub fn create_mbc1(has_battery: bool, ram_size: usize) -> CartridgeMbc {
+pub(crate) fn create_mbc1(has_battery: bool, ram_size: usize) -> CartridgeMbc {
     CartridgeMbc::Mbc1(Box::new(Mbc1::new(has_battery, ram_size)))
 }
 
 /// Creates an MBC2 with the given battery flag and built-in 512×4-bit RAM.
-pub fn create_mbc2(has_battery: bool) -> CartridgeMbc {
+pub(crate) fn create_mbc2(has_battery: bool) -> CartridgeMbc {
     CartridgeMbc::Mbc2(Box::new(Mbc2::new(has_battery)))
 }
 
 /// Creates an MBC3 with the given battery flag and external RAM size in bytes.
-pub fn create_mbc3(has_battery: bool, ram_size: usize) -> CartridgeMbc {
+pub(crate) fn create_mbc3(has_battery: bool, ram_size: usize) -> CartridgeMbc {
     CartridgeMbc::Mbc3(Box::new(Mbc3::new(has_battery, ram_size)))
 }
 
 /// Creates an MBC5 with the given battery flag and external RAM size in bytes.
-pub fn create_mbc5(has_battery: bool, ram_size: usize) -> CartridgeMbc {
+pub(crate) fn create_mbc5(has_battery: bool, ram_size: usize) -> CartridgeMbc {
     CartridgeMbc::Mbc5(Box::new(Mbc5::new(has_battery, ram_size)))
 }
 

@@ -41,7 +41,7 @@ pub struct Mbc2 {
 
 impl Mbc2 {
     /// Creates a new MBC2 with RAM disabled and ROM bank 1 selected.
-    pub fn new(has_battery: bool) -> Self {
+    pub(crate) fn new(has_battery: bool) -> Self {
         Self {
             has_battery,
             rom_bank: DEFAULT_ROM_BANK,

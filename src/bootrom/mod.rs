@@ -24,7 +24,7 @@ pub struct BootRom {
 
 impl BootRom {
     /// Creates a boot ROM from a 256-byte image, enabled by default.
-    pub fn new(data: [u8; BOOT_ROM_SIZE]) -> Self {
+    pub(crate) fn new(data: [u8; BOOT_ROM_SIZE]) -> Self {
         Self {
             data,
             enabled: true,
@@ -51,17 +51,17 @@ impl BootRom {
 
     /// Reads a byte from the boot ROM image. Callers must pass an address in
     /// `0..BOOT_ROM_SIZE` (the bus only calls this for `$0000..=$00FF`).
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         self.data[address as usize]
     }
 
     /// Returns whether the boot ROM is currently overlaying cartridge ROM.
-    pub fn is_enabled(&self) -> bool {
+    pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
     }
 
     /// Permanently disables the boot ROM overlay.
-    pub fn disable(&mut self) {
+    pub(crate) fn disable(&mut self) {
         self.enabled = false;
     }
 }

@@ -56,7 +56,7 @@ pub struct Dma {
 
 impl Dma {
     /// Creates an inactive DMA controller.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: DmaState::Inactive,
             active_source: 0,
@@ -70,7 +70,7 @@ impl Dma {
 
     /// Returns the current OAM byte index (`0..=0x9F`), or `0` when inactive
     /// or still starting.
-    pub fn get_index(&self) -> u8 {
+    pub(crate) fn get_index(&self) -> u8 {
         match self.state {
             DmaState::Inactive => 0,
             DmaState::Starting => 0,
@@ -84,7 +84,7 @@ impl Dma {
 
     /// Returns whether a byte copy is currently in progress (used by the bus
     /// to block CPU OAM access).
-    pub fn is_transferring(&self) -> bool {
+    pub(crate) fn is_transferring(&self) -> bool {
         matches!(self.state, DmaState::Transferring { .. })
     }
 
@@ -96,7 +96,7 @@ impl Dma {
     /// `RESTART_DELAY` cycles. If no transfer is currently active, the
     /// `Starting` phase begins immediately with a `START_DELAY` cycle
     /// countdown.
-    pub fn start(&mut self, value: u8) {
+    pub(crate) fn start(&mut self, value: u8) {
         let source = (value as u16) << 8;
 
         if self.is_transferring() || self.is_starting() {
@@ -111,7 +111,7 @@ impl Dma {
 
     /// Returns the bus address to read from for the current byte, or `0` when
     /// inactive or starting.
-    pub fn source_address(&self) -> u16 {
+    pub(crate) fn source_address(&self) -> u16 {
         match self.state {
             DmaState::Inactive => 0,
             DmaState::Starting => 0,
@@ -120,7 +120,7 @@ impl Dma {
     }
 
     /// Returns whether a byte is due to be copied on this T-cycle.
-    pub fn can_transfer_byte(&self) -> bool {
+    pub(crate) fn can_transfer_byte(&self) -> bool {
         self.is_transferring() && self.transfer_delay == 0
     }
 
@@ -136,7 +136,7 @@ impl Dma {
     /// active (`start_delay`, `transfer_delay`, `restart_delay`),
     /// depending on the current state. Must be called once per T-Cycle,
     /// alongside [`Dma::tick`].
-    pub fn consume_cycle(&mut self) {
+    pub(crate) fn consume_cycle(&mut self) {
         if self.is_starting() {
             self.start_delay -= 1
         }
@@ -161,7 +161,7 @@ impl Dma {
     ///    ([`Dma::can_transfer_byte`]), advances to the next index, or
     ///    returns to `Inactive` if the last byte (`LAST_INDEX`) has
     ///    already been transferred.
-    pub fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         if let Some(new_source) = self.pending_source
             && self.restart_delay == 0
         {

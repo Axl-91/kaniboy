@@ -28,7 +28,7 @@ pub struct CartridgeInfo {
 
 impl CartridgeInfo {
     /// Returns the sanitized cartridge title, or `"UNTITLED"` if empty.
-    pub fn title(&self) -> &str {
+    pub(crate) fn title(&self) -> &str {
         &self.title
     }
 
@@ -37,7 +37,7 @@ impl CartridgeInfo {
     /// The title stops at a NUL byte and drops non-printable bytes, which also
     /// filters out the CGB compatibility flag that may occupy the last title
     /// byte. Unknown ROM size codes fall back to the actual file size.
-    pub fn parse(rom: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(rom: &[u8]) -> Option<Self> {
         if rom.len() <= HEADER_END {
             return None;
         }

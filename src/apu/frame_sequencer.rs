@@ -20,7 +20,7 @@ pub(super) struct FrameSequencer {
 
 impl FrameSequencer {
     /// Creates a frame sequencer at the beginning of its cycle.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { cycles: 0, step: 0 }
     }
 
@@ -28,11 +28,11 @@ impl FrameSequencer {
     ///
     /// The cycle counter is left untouched: on hardware it is driven by the
     /// system divider, so the phase is not affected by the APU power state.
-    pub fn power_on(&mut self) {
+    pub(crate) fn power_on(&mut self) {
         self.step = POWER_ON_STEP;
     }
 
-    pub fn get_step(&self) -> u8 {
+    pub(crate) fn get_step(&self) -> u8 {
         self.step
     }
 
@@ -44,7 +44,7 @@ impl FrameSequencer {
     /// Advances the sequencer by one T-cycle.
     ///
     /// Returns `true` when a frame-sequencer step has elapsed.
-    pub fn tick(&mut self) -> bool {
+    pub(crate) fn tick(&mut self) -> bool {
         self.cycles += 1;
 
         if self.cycles == FRAME_SEQUENCER_PERIOD {

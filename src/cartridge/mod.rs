@@ -109,9 +109,11 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
-    /// Creates a cartridge directly from a ROM image and an MBC, with title
-    /// `"UNTITLED"` and no associated `.sav` file.
-    pub fn new(rom: Vec<u8>, mbc: CartridgeMbc) -> Self {
+    /// Creates a cartridge directly from a ROM image and an MBC.
+    ///
+    /// Used by tests to build synthetic cartridges without a backing file.
+    #[cfg(test)]
+    pub(crate) fn new(rom: Vec<u8>, mbc: CartridgeMbc) -> Self {
         Self {
             title: "UNTITLED".to_owned(),
             rom,
@@ -166,7 +168,7 @@ impl Cartridge {
     /// ROM offsets produced by the MBC are wrapped with `% self.rom.len()`, so
     /// small ROMs mirror safely instead of panicking. Other addresses are a
     /// caller error (the bus only routes cartridge ranges here).
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         match address {
             CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END => {
                 let real_address = self.mbc.read(address) % self.rom.len();
@@ -179,7 +181,7 @@ impl Cartridge {
 
     /// Routes a write to the MBC control registers (`$0000..=$7FFF`) or to
     /// cartridge RAM (`$A000..=$BFFF`). Other addresses are a caller error.
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         match address {
             CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END => {
                 self.mbc.write(address, value);
@@ -221,7 +223,7 @@ impl Cartridge {
     /// Saves battery-backed cartridge RAM to the sibling `.sav` file.
     ///
     /// Does nothing when the cartridge has no file path, no battery, or no RAM.
-    pub fn save(&self) -> io::Result<()> {
+    pub(crate) fn save(&self) -> io::Result<()> {
         let Some(save_path) = self.save_path() else {
             return Ok(());
         };

@@ -65,7 +65,7 @@ pub struct BgFetcher {
 }
 
 impl BgFetcher {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             step: FetcherStep::StartUp,
             cycles: 0,
@@ -80,7 +80,7 @@ impl BgFetcher {
         }
     }
 
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.step = FetcherStep::StartUp;
         self.cycles = 0;
 

@@ -77,7 +77,7 @@ impl Ppu {
     /// `stat_line` (STAT, LYC, LCDC). Calling it again without an
     /// intervening state change will return `false`, since the edge
     /// was already consumed.
-    pub fn has_interruptions(&mut self) -> bool {
+    pub(crate) fn has_interruptions(&mut self) -> bool {
         self.is_lcd_enabled() && self.update_stat_line()
     }
 

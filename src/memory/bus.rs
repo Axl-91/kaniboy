@@ -63,13 +63,13 @@ pub struct MemoryBus {
 impl MemoryBus {
     /// Boot ROM skipped: PPU, timer, APU, and `IF` (`0xE1`) start in their
     /// DMG post-boot state.
-    pub fn new(cartridge: Cartridge) -> Self {
+    pub(crate) fn new(cartridge: Cartridge) -> Self {
         Self::build(cartridge, None)
     }
 
     /// Boot ROM mapped at `$0000..=$00FF`: PPU, timer, APU, and `IF` start in
     /// their power-on state.
-    pub fn with_boot_rom(cartridge: Cartridge, boot_rom: BootRom) -> Self {
+    pub(crate) fn with_boot_rom(cartridge: Cartridge, boot_rom: BootRom) -> Self {
         Self::build(cartridge, Some(boot_rom))
     }
 
@@ -105,37 +105,32 @@ impl MemoryBus {
     }
 
     /// Returns whether a boot ROM is present and still overlaying `$0000..=$00FF`.
-    pub fn is_boot_rom_enabled(&self) -> bool {
+    pub(crate) fn is_boot_rom_enabled(&self) -> bool {
         self.boot_rom.as_ref().is_some_and(BootRom::is_enabled)
     }
 
-    /// Returns the cartridge title from the ROM header.
-    pub fn get_title(&self) -> String {
-        self.cartridge.get_title()
-    }
-
     /// Returns the PPU's completed 160×144 shade-index framebuffer.
-    pub fn get_framebuffer(&self) -> &[u8] {
+    pub(crate) fn get_framebuffer(&self) -> &[u8] {
         self.ppu.get_framebuffer()
     }
 
     /// Drains queued stereo audio samples from the APU.
-    pub fn take_audio_samples(&mut self) -> Vec<(f32, f32)> {
+    pub(crate) fn take_audio_samples(&mut self) -> Vec<(f32, f32)> {
         self.apu.take_samples()
     }
 
     /// Persists battery-backed cartridge RAM, if any.
-    pub fn save(&self) -> io::Result<()> {
+    pub(crate) fn save(&self) -> io::Result<()> {
         self.cartridge.save()
     }
 
     /// Returns whether any currently selected joypad input line is active.
-    pub fn is_joypad_active(&self) -> bool {
+    pub(crate) fn is_joypad_active(&self) -> bool {
         self.joypad.is_joypad_active()
     }
 
     /// Reports a button press and raises `IF` bit 4 on a `1 -> 0` transition.
-    pub fn joypad_press(&mut self, button: Button) {
+    pub(crate) fn joypad_press(&mut self, button: Button) {
         let has_interruption = self.joypad.press(button);
 
         if has_interruption {
@@ -144,13 +139,13 @@ impl MemoryBus {
     }
 
     /// Reports a button release.
-    pub fn joypad_release(&mut self, button: Button) {
+    pub(crate) fn joypad_release(&mut self, button: Button) {
         self.joypad.release(button);
     }
 
     /// Returns whether the PPU is currently in OAM search mode (mode 2), used
     /// by the CPU to determine OAM corruption on CPU OAM accesses.
-    pub fn is_oam_search(&self) -> bool {
+    pub(crate) fn is_oam_search(&self) -> bool {
         self.ppu.is_oam_search()
     }
 
@@ -160,7 +155,7 @@ impl MemoryBus {
     }
 
     /// Takes the next captured serial output byte, if any.
-    pub fn take_serial_output(&mut self) -> Option<u8> {
+    pub(crate) fn take_serial_output(&mut self) -> Option<u8> {
         self.serial.take_output()
     }
 
@@ -195,7 +190,7 @@ impl MemoryBus {
     ///
     /// The order per T-cycle is timer → PPU → APU → DMA. Timer and PPU sources
     /// may set bits in `IF` during the same cycle.
-    pub fn tick(&mut self, t_cycles: u8) {
+    pub(crate) fn tick(&mut self, t_cycles: u8) {
         for _ in 0..t_cycles {
             if self.timer.tick() {
                 self.interrupt_flags |= 0x04;
@@ -212,7 +207,7 @@ impl MemoryBus {
     /// Echo RAM mirrors WRAM, unusable memory returns `0x00`, and other
     /// unmapped addresses return `0xFF`. During DMA, CPU OAM reads return
     /// `0xFF`.
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         if address <= BOOT_ROM_END
             && let Some(boot_rom) = &self.boot_rom
             && boot_rom.is_enabled()
@@ -281,7 +276,7 @@ impl MemoryBus {
     /// nonzero write to `$FF50` disables the boot ROM overlay. PPU register
     /// writes can raise a STAT interrupt; `$FF46` starts an OAM DMA transfer.
     /// CPU OAM writes and writes to unusable/unmapped addresses are ignored.
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         match address {
             CARTRIDGE_ROM_START..=CARTRIDGE_ROM_END => self.cartridge.write(address, value),
 

@@ -35,7 +35,7 @@ pub struct Timer {
 impl Timer {
     /// State at power-on: the internal counter (whose upper byte is DIV)
     /// starts at zero.
-    pub fn power_on() -> Self {
+    pub(crate) fn power_on() -> Self {
         Self {
             sys_counter: 0x0008,
             tima: 0,
@@ -48,14 +48,14 @@ impl Timer {
 
     /// State after the DMG boot ROM hands control to the cartridge
     /// (DIV reads 0xAB). Used when the boot ROM is skipped.
-    pub fn post_boot() -> Self {
+    pub(crate) fn post_boot() -> Self {
         Self {
             sys_counter: 0xABCC,
             ..Self::power_on()
         }
     }
 
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::post_boot()
     }
 
@@ -98,7 +98,7 @@ impl Timer {
     /// (gated by TAC enable). On overflow, TIMA is held at `0x00` for 4
     /// T-cycles before `TMA` is reloaded and a timer interrupt is requested.
     /// Returns `true` when the timer interrupt (IF bit 2) should be requested.
-    pub fn tick(&mut self) -> bool {
+    pub(crate) fn tick(&mut self) -> bool {
         let mut interrupt_requested = false;
 
         self.reload_window = self.reload_window.saturating_sub(1);
@@ -123,7 +123,7 @@ impl Timer {
     }
 
     /// Reads a timer register (`DIV`, `TIMA`, `TMA`, `TAC`); unmapped addresses return `0xFF`.
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         match address {
             DIV_ADDRESS => (self.sys_counter >> 8) as u8,
             TIMA_ADDRESS => self.tima,
@@ -139,7 +139,7 @@ impl Timer {
     /// falling edge). Writing `TIMA` during the reload window is ignored and
     /// cancels a pending reload/interrupt; writing `TMA` during that window
     /// also updates `TIMA`. Writing `TAC` can also create a falling edge.
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         match address {
             DIV_ADDRESS => {
                 // Resetting the counter can produce a falling edge.

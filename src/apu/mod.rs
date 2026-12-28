@@ -88,7 +88,7 @@ pub struct Apu {
 impl Apu {
     /// State at power-on: the APU is off with every register cleared.
     /// A boot ROM (or software) switches it on through NR52.
-    pub fn power_on() -> Self {
+    pub(crate) fn power_on() -> Self {
         Self {
             enabled: false,
 
@@ -108,7 +108,7 @@ impl Apu {
 
     /// State after the DMG boot ROM hands control to the cartridge.
     /// Used when the boot ROM is skipped.
-    pub fn post_boot() -> Self {
+    pub(crate) fn post_boot() -> Self {
         Self {
             enabled: true,
 
@@ -119,11 +119,11 @@ impl Apu {
         }
     }
 
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::post_boot()
     }
 
-    pub fn read(&self, address: u16) -> u8 {
+    pub(crate) fn read(&self, address: u16) -> u8 {
         match address {
             CHANNEL1_REGISTERS_START..=CHANNEL1_REGISTERS_END => self.channel1.read(address),
             CHANNEL2_REGISTERS_START..=CHANNEL2_REGISTERS_END => self.channel2.read(address),
@@ -142,7 +142,7 @@ impl Apu {
         }
     }
 
-    pub fn write(&mut self, address: u16, value: u8) {
+    pub(crate) fn write(&mut self, address: u16, value: u8) {
         match address {
             CHANNEL1_REGISTERS_START..=CHANNEL1_REGISTERS_END if self.enabled => {
                 let extra_length_clock = self.frame_sequencer.next_step_skips_length_clock();
@@ -223,7 +223,7 @@ impl Apu {
     }
 
     /// Advances the APU by one T-cycle.
-    pub fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         // Always runs: its phase follows the system divider, not the APU power.
         let frame_step_elapsed = self.frame_sequencer.tick();
 
@@ -272,7 +272,7 @@ impl Apu {
     }
 
     /// Returns the generated audio samples and clears the internal buffer.
-    pub fn take_samples(&mut self) -> Vec<(f32, f32)> {
+    pub(crate) fn take_samples(&mut self) -> Vec<(f32, f32)> {
         std::mem::take(&mut self.sample_buffer)
     }
 
