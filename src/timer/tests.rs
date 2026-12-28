@@ -50,14 +50,17 @@ fn div_increments_every_256_t_cycles() {
 }
 
 #[test]
-fn writing_div_resets_the_internal_counter() {
+fn writing_div_resets_counter_and_div_phase() {
     let mut timer = Timer::new();
     tick_n(&mut timer, 1234);
 
-    timer.write(DIV_ADDRESS, 0x55);
+    timer.write(DIV_ADDRESS, 0x55); // any value resets
 
-    assert_eq!(timer.sys_counter, 0);
     assert_eq!(timer.read(DIV_ADDRESS), 0);
+    tick_n(&mut timer, 255);
+    assert_eq!(timer.read(DIV_ADDRESS), 0);
+    tick_n(&mut timer, 1);
+    assert_eq!(timer.read(DIV_ADDRESS), 1);
 }
 
 // ---------------------------------------------------------------
@@ -108,6 +111,17 @@ fn tima_does_not_increment_when_timer_is_disabled() {
 }
 
 #[test]
+fn disabling_timer_does_not_stop_div() {
+    let mut timer = Timer::new();
+    timer.write(DIV_ADDRESS, 0);
+    timer.write(TAC_ADDRESS, 0b000); // disabled
+
+    tick_n(&mut timer, 256);
+
+    assert_eq!(timer.read(DIV_ADDRESS), 1);
+}
+
+#[test]
 fn tac_unused_bits_read_as_one() {
     let mut timer = Timer::new();
     timer.write(TAC_ADDRESS, 0x05);
@@ -122,12 +136,17 @@ fn tac_unused_bits_read_as_one() {
 #[test]
 fn writing_tima_does_not_reset_the_counter_phase() {
     let mut timer = configured_timer();
-    tick_n(&mut timer, 7);
-    let counter_before = timer.sys_counter;
-
+    timer.write(DIV_ADDRESS, 0);
     timer.write(TIMA_ADDRESS, 0);
+    tick_n(&mut timer, 7); // 7 t-cycles into the 16-cycle period
 
-    assert_eq!(timer.sys_counter, counter_before);
+    timer.write(TIMA_ADDRESS, 0x42);
+
+    // The original phase must remain: next increment happens 9 ticks later (total 16).
+    tick_n(&mut timer, 8);
+    assert_eq!(timer.read(TIMA_ADDRESS), 0x42);
+    tick_n(&mut timer, 1);
+    assert_eq!(timer.read(TIMA_ADDRESS), 0x43);
 }
 
 #[test]
@@ -173,9 +192,25 @@ fn enabling_timer_never_increments_tima() {
     tick_n(&mut timer, 8); // bit 3 is high while the timer is disabled
     timer.write(TIMA_ADDRESS, 0);
 
-    timer.write(TAC_ADDRESS, 0b101);
+    timer.write(TAC_ADDRESS, 0b101); // enable, same clock select
 
     assert_eq!(timer.read(TIMA_ADDRESS), 0);
+}
+
+#[test]
+fn changing_clock_select_can_create_falling_edge_and_increment_tima() {
+    let mut timer = Timer::new();
+    timer.write(TIMA_ADDRESS, 0);
+    timer.write(DIV_ADDRESS, 0);
+    // TAC select 00 (bit 9), enabled. Advance until bit 9 is high: 512 t-cycles.
+    timer.write(TAC_ADDRESS, 0b100);
+    tick_n(&mut timer, 512);
+    assert_eq!(timer.read(TIMA_ADDRESS), 0); // no increment yet (still high)
+
+    // Switch to select 01 (bit 3), which is low at this counter value -> falling edge.
+    timer.write(TAC_ADDRESS, 0b101);
+
+    assert_eq!(timer.read(TIMA_ADDRESS), 1);
 }
 
 // ---------------------------------------------------------------
