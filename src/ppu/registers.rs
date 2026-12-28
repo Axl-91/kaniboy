@@ -1,3 +1,11 @@
+//! LCDC/STAT register helpers and derived PPU state flags.
+//!
+//! This module interprets LCDC bits (enable, tile map/data selects, window/OBJ
+//! enables) and implements the DMG STAT interrupt line logic. The combined STAT
+//! line is recomputed from mode/LYC conditions and only signals an interrupt on
+//! a rising edge ("STAT blocking"), so repeated updates while the line stays
+//! high do not request another interrupt.
+
 use crate::ppu::{Ppu, PpuMode, VISIBLE_LINES};
 
 const LCDC_ENABLE: u8 = 7;

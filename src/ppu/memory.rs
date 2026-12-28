@@ -1,3 +1,10 @@
+//! PPU memory/register access and bus-visible timing restrictions.
+//!
+//! Implements reads/writes for VRAM, OAM, and LCD I/O registers with DMG
+//! mode-dependent access rules: VRAM/OAM are blocked during certain modes and
+//! near mode transitions (with separate read/write behavior), `LY` exposes a
+//! line-boundary read quirk, and LCDC writes turn the LCD on/off.
+
 use crate::memory::map::{OAM_END, OAM_START, VRAM_END, VRAM_START};
 use crate::ppu::{Ppu, PpuMode, SCANLINE_CYCLES, TOTAL_LINES, VISIBLE_LINES};
 

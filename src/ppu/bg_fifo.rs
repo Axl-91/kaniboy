@@ -1,5 +1,11 @@
+//! Background/window pixel FIFO for the PPU pixel pipeline.
+//!
+//! Holds decoded 2-bit BG/window color indices (0-3, before palette mapping)
+//! in the order they should be shifted out to the screen.
+
 use std::collections::VecDeque;
 
+/// FIFO of background/window pixels waiting to be mixed and emitted.
 pub struct BgFifo {
     pixels: VecDeque<u8>,
 }

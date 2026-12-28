@@ -1,3 +1,10 @@
+//! Background/window tile fetcher for the PPU pixel pipeline.
+//!
+//! The fetcher is a small state machine that reads a tile number and then the
+//! two bytes for the selected tile row from VRAM, then pushes 8 pixels into the
+//! BG FIFO. The PPU drives it one T-cycle at a time and supplies the current
+//! tile-map/row context (background or window).
+
 use crate::{memory::map::VRAM_START, ppu::Ppu};
 
 const TILE_DATA_SIGNED_START: u16 = 0x9000;

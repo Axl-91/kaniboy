@@ -1,3 +1,9 @@
+//! DMG OAM corruption triggered by CPU accesses during mode 2 (OAM search).
+//!
+//! During OAM search, certain CPU reads/writes that touch OAM-addressable
+//! ranges can corrupt OAM rows. This module applies the row/word corruption
+//! patterns used by the emulator when the CPU reports an OAM-corrupting access.
+
 use super::{OAM_SIZE, Ppu};
 
 const OAM_ROW_SIZE: usize = 8;

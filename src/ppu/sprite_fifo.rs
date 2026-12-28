@@ -1,3 +1,9 @@
+//! Sprite pixel FIFO/overlay for the PPU pixel pipeline.
+//!
+//! Stores per-screen-x sprite pixels for the current scanline. Transparent or
+//! empty slots can be replaced by later sprite pixels; existing non-transparent
+//! pixels keep their priority (first eligible sprite wins).
+
 use std::collections::VecDeque;
 
 use crate::ppu::{SCREEN_WIDTH, SPRITE_SIZE, sprites::SpriteAttributes};

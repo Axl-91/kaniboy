@@ -1,9 +1,20 @@
-//! Emulation of the Game Boy's PPU (Picture Processing Unit).
+//! Emulation of the Game Boy DMG Picture Processing Unit (PPU).
 //!
-//! This module models the PPU's memory (VRAM/OAM), its memory-mapped I/O
-//! registers (LCDC, STAT, SCY/SCX, LY/LYC, BGP/OBP0/OBP1, WY/WX), and the
-//! per-scanline mode state machine (`OamSearch` -> `Drawing` -> `HBlank`,
-//! repeating for each visible line, then `VBlank` for the remaining
+//! [`Ppu`] owns VRAM/OAM, the LCD registers (`LCDC`, `STAT`, `SCY/SCX`,
+//! `LY/LYC`, `BGP/OBP0/OBP1`, `WY/WX`), and the per-scanline mode state
+//! machine: `OamSearch` (80 dots) -> `Drawing` (variable) -> `HBlank`
+//! (remainder of 456 dots) for each of the 144 visible lines, followed by
+//! `VBlank` for the remaining 10 lines (154 total).
+//!
+//! Rendering uses a background/window fetcher + FIFO and a sprite fetcher +
+//! FIFO. Pixels are mixed in drawing order into a 160×144 back buffer of
+//! 2-bit DMG shade indices (row-major, one byte per pixel) which is swapped to
+//! the front buffer on entry to VBlank.
+//!
+//! The module also models DMG quirks used by timing-sensitive tests/ROMs:
+//! LCD on/off behavior, STAT interrupt line blocking and LYC timing, VRAM/OAM
+//! access restrictions by mode, the LY read quirk near line boundaries, and
+//! OAM corruption during mode 2 CPU accesses (`oam_corrupt`).
 
 use crate::{
     memory::map::VRAM_START,
@@ -47,9 +58,12 @@ mod sprites;
 #[cfg(test)]
 mod tests;
 
+/// Interrupt requests produced by a single PPU T-cycle.
 #[derive(Default)]
 pub struct PpuInterruptions {
+    /// `true` when the PPU just entered VBlank (LY reached 144).
     pub vblank: bool,
+    /// `true` on a rising edge of the combined STAT interrupt line.
     pub stat: bool,
 }
 
@@ -66,7 +80,7 @@ enum PpuMode {
     Drawing = 3,
 }
 
-/// Emulated Game Boy PPU: registers, VRAM/OAM, and mode timing.
+/// Emulated Game Boy PPU: registers, VRAM/OAM, mode timing, and render state.
 pub struct Ppu {
     // PPU registers
     lcdc: u8,
@@ -401,15 +415,15 @@ impl Ppu {
 
     /// Advances the PPU to its next mode, updating `ly` as needed.
     ///
-    /// - After `HBlank`, `ly` is incremented; if it reaches
-    ///   [`VISIBLE_LINES`], the PPU enters `VBlank`, otherwise it
-    ///   restarts the line with `OamSearch`.
-    /// - After `VBlank`, `ly` is incremented; once it reaches
-    ///   [`TOTAL_LINES`], `ly` wraps back to 0 and a new frame begins
-    ///   with `OamSearch`.
-    /// - `OamSearch` always transitions to `Drawing` while
-    ///   clearing the FIFO, Fetcher and OamSearcher.
-    /// - `Drawing` calculates the `HBlank` duration and trasition to it.
+    /// - After `HBlank`, `ly` is incremented; if it reaches `VISIBLE_LINES`
+    ///   (144), the PPU enters `VBlank`, otherwise it restarts the line with
+    ///   `OamSearch`.
+    /// - After `VBlank`, `ly` is incremented; once it reaches `TOTAL_LINES`
+    ///   (154), `ly` wraps back to 0 and a new frame begins with `OamSearch`.
+    /// - `OamSearch` always transitions to `Drawing` while clearing the
+    ///   FIFOs/fetchers/OAM searcher and preparing SCX discard.
+    /// - `Drawing` transitions to `HBlank` and records the remaining
+    ///   HBlank duration for the scanline.
     pub fn advance_mode(&mut self) {
         match self.mode {
             PpuMode::HBlank => {
