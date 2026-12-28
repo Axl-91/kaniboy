@@ -1,11 +1,16 @@
-//! Game Boy CPU load instructions.
+//! Game Boy CPU load and store instructions.
 //!
-//! Implements instructions for transferring data between registers and memory.
+//! Implements 8-bit and 16-bit transfers between registers, immediates, and
+//! memory, including high-page I/O (`LDH`) and the `LD (HL+/-),A` /
+//! `LD A,(HL+/-)` forms. Memory operands use `tick_read`/`tick_write` so each
+//! access advances the bus by one M-cycle. The HL post-increment/decrement
+//! forms also trigger OAM read/write corruption checks on the original `HL`
+//! value, matching DMG behavior during OAM search.
 
 use crate::cpu::{Cpu, LoadInstruction};
 
 impl Cpu {
-    /// Executes a CPU load instruction.
+    /// Executes a load instruction and returns its T-cycle cost.
     pub(crate) fn execute_load(&mut self, instruction: LoadInstruction) -> u8 {
         let t_cycles = instruction.t_cycles();
 

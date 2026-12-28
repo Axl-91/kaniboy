@@ -1,10 +1,19 @@
-//! Game Boy CPU stack operations.
+//! Game Boy CPU stack operations (`PUSH` and `POP`).
 //!
-//! Implements stack instructions and provides stack manipulation operations.
+//! The stack grows downward: [`Cpu::push_into_sp`] decrements `SP` by two and
+//! writes the high byte first at `SP - 1` and the low byte at `SP - 2`, while
+//! [`Cpu::pop_from_sp`] reads the low byte at `SP` and the high byte at
+//! `SP + 1` before incrementing `SP` by two. Both helpers tick the bus on every
+//! access and trigger OAM corruption when an access targets `$FE00..=$FEFF`
+//! during the PPU's OAM search.
+//!
+//! Note that `POP AF` discards the low four bits of `F`, which are hardwired
+//! to zero on DMG hardware.
 
 use crate::cpu::{Cpu, StackInstruction, StackRegister};
 
 impl Cpu {
+    /// Reads a 16-bit register pair, including `AF`.
     fn get_stack_register(&self, register: &StackRegister) -> u16 {
         match register {
             StackRegister::AF => self.registers.get_af(),
@@ -14,6 +23,8 @@ impl Cpu {
         }
     }
 
+    /// Writes a 16-bit register pair, masking off the always-zero low nibble of
+    /// `F` when the destination is `AF`.
     fn set_stack_register(&mut self, register: &StackRegister, value: u16) {
         match register {
             // The lower 4 bits of register F are always zero
@@ -24,6 +35,10 @@ impl Cpu {
         }
     }
 
+    /// Pushes a 16-bit value onto the stack, decrementing `SP` by two.
+    ///
+    /// The high byte is written to `SP - 1` and the low byte to `SP - 2`; each
+    /// write ticks one M-cycle and checks for OAM write corruption.
     pub(crate) fn push_into_sp(&mut self, value: u16) {
         let sp = self.registers.get_sp();
         let new_sp = sp.wrapping_sub(2);
@@ -41,6 +56,8 @@ impl Cpu {
         self.registers.set_sp(new_sp);
     }
 
+    /// Pops a little-endian 16-bit value from the stack and increments `SP` by
+    /// two, checking each read for OAM read/write corruption.
     pub(crate) fn pop_from_sp(&mut self) -> u16 {
         let sp = self.registers.get_sp();
         let new_sp = sp.wrapping_add(2);
@@ -57,7 +74,10 @@ impl Cpu {
         u16::from_le_bytes([lower_value, higher_value])
     }
 
-    /// Executes a CPU stack instruction.
+    /// Executes a `PUSH` or `POP` instruction and returns its T-cycle cost.
+    ///
+    /// `PUSH` spends one internal M-cycle before the two stack writes (and
+    /// checks for OAM write corruption at the initial `SP` during that cycle).
     pub(crate) fn execute_stack(&mut self, instruction: StackInstruction) -> u8 {
         let t_cycles = instruction.t_cycles();
         match instruction {

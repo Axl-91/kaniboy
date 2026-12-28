@@ -1,6 +1,15 @@
-//! Game Boy CPU instruction definitions.
+//! Game Boy CPU instruction decoding and definitions.
 //!
-//! Defines the instruction types used to represent decoded CPU operations.
+//! [`decode`] maps the 256 primary opcodes to structured [`Instruction`]
+//! variants; `0xCB` yields [`Instruction::Cb`], after which [`decode_cb`]
+//! decodes the second opcode byte into a [`CbInstruction`]. Nominal T-cycle
+//! costs live in [`t_cycles`] and execution is split by family across
+//! `arithmetic`, `cb`, `control`, `load`, `rotation`, and `stack`.
+//!
+//! Enum variant naming conventions: `FromHl` / `ToHl` refer to `(HL)`
+//! indirection; `Immediate` is an 8-bit immediate; `HighAddress` and
+//! `HighRegister` refer to `$FF00+a8` and `$FF00+C` I/O addressing; and an
+//! `Option<Condition>` of `None` denotes an unconditional jump/call/return.
 
 mod arithmetic;
 mod cb;
@@ -10,6 +19,8 @@ mod rotation;
 mod stack;
 mod t_cycles;
 
+/// 8-bit CPU register operand (the flag register `F` is not directly
+/// addressable by instructions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Register8 {
     A,
@@ -21,6 +32,7 @@ pub enum Register8 {
     L,
 }
 
+/// 16-bit register pair operand for loads and 16-bit arithmetic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Register16 {
     BC,
@@ -29,6 +41,7 @@ pub enum Register16 {
     SP,
 }
 
+/// Register pair operand for `PUSH`/`POP` (includes `AF`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackRegister {
     AF,
@@ -37,6 +50,7 @@ pub enum StackRegister {
     HL,
 }
 
+/// Condition flags tested by conditional jumps, calls, and returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Condition {
     NotZero,
@@ -45,6 +59,8 @@ pub enum Condition {
     Carry,
 }
 
+/// A decoded main opcode. [`Instruction::Cb`] signals a `0xCB` prefix whose
+/// actual operation is decoded by [`decode_cb`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Instruction {
     Nop,
@@ -62,6 +78,8 @@ pub enum Instruction {
     Cb,
 }
 
+/// Load and store instructions (8-bit and 16-bit, register, immediate, and
+/// indirect addressing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadInstruction {
     Load8Immediate(Register8),
@@ -92,6 +110,7 @@ pub enum LoadInstruction {
     Load8FromAddressHlDecrement,
 }
 
+/// Arithmetic, logical, increment/decrement, and flag instructions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArithmeticInstruction {
     Inc(Register8),
@@ -143,12 +162,14 @@ pub enum ArithmeticInstruction {
     DecFromHl,
 }
 
+/// Stack `PUSH`/`POP` instructions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackInstruction {
     Push(StackRegister),
     Pop(StackRegister),
 }
 
+/// Non-CB accumulator rotate instructions (`RLCA`, `RLA`, `RRCA`, `RRA`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RotationInstruction {
     Rlca,
@@ -157,6 +178,8 @@ pub enum RotationInstruction {
     Rra,
 }
 
+/// Program flow and CPU control instructions; `None` as the condition means
+/// unconditional.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlInstruction {
     Jr(Option<Condition>),
@@ -172,6 +195,9 @@ pub enum ControlInstruction {
     Reti,
 }
 
+/// Decodes a primary opcode byte into an [`Instruction`].
+///
+/// Panics on unmapped opcodes, which on real hardware are invalid/undefined.
 pub fn decode(opcode: u8) -> Instruction {
     match opcode {
         // NOP
@@ -560,6 +586,7 @@ pub fn decode(opcode: u8) -> Instruction {
     }
 }
 
+/// CB-prefixed rotate, shift, and swap operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CbRotation {
     Rlc(Register8),
@@ -587,6 +614,8 @@ pub enum CbRotation {
     SrlFromHl,
 }
 
+/// A decoded CB-prefixed instruction: `BIT`/`RES`/`SET` of a bit `0..=7` on
+/// a register or `(HL)`, or a [`CbRotation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CbInstruction {
     Bit(u8, Register8),
@@ -601,6 +630,7 @@ pub enum CbInstruction {
     Rotation(CbRotation),
 }
 
+/// Decodes the second opcode byte following `0xCB` into a [`CbInstruction`].
 pub fn decode_cb(opcode: u8) -> CbInstruction {
     match opcode {
         // RLC

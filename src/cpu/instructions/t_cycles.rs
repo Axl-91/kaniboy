@@ -1,6 +1,21 @@
+//! Nominal T-cycle costs for decoded CPU instructions.
+//!
+//! Each `t_cycles` method returns the documented execution time of an
+//! instruction, including its opcode fetch (and the `0xCB` prefix fetch for
+//! [`CbInstruction`] / [`CbRotation`]). Executors return these values from
+//! `execute_*` while issuing `tick_read`, `tick_write`, and `tick_internal`
+//! calls for the extra M-cycles beyond the opcode fetch, so the CPU and bus
+//! advance in lockstep.
+//!
+//! Conditional control-flow instructions use [`ControlInstruction::t_cycles_conditional`]
+//! to distinguish taken and untaken branches; calling `t_cycles` on a
+//! conditional variant is a programming error.
+
 use super::*;
 
+/// Timing for 8-bit and 16-bit loads and stores.
 impl LoadInstruction {
+    /// Returns the nominal T-cycle cost of this load instruction.
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             LoadInstruction::Load8Immediate(_) => 8,
@@ -33,7 +48,9 @@ impl LoadInstruction {
     }
 }
 
+/// Timing for arithmetic, logical, increment/decrement, and flag instructions.
 impl ArithmeticInstruction {
+    /// Returns the nominal T-cycle cost of this arithmetic instruction.
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             ArithmeticInstruction::Inc(_) => 4,
@@ -87,7 +104,9 @@ impl ArithmeticInstruction {
     }
 }
 
+/// Timing for `PUSH` and `POP`.
 impl StackInstruction {
+    /// Returns the nominal T-cycle cost (`16` for `PUSH`, `12` for `POP`).
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             StackInstruction::Push(_) => 16,
@@ -96,7 +115,9 @@ impl StackInstruction {
     }
 }
 
+/// Timing for accumulator-only rotations (`RLCA`, `RLA`, `RRCA`, `RRA`).
 impl RotationInstruction {
+    /// Returns the nominal T-cycle cost (always `4`).
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             RotationInstruction::Rlca => 4,
@@ -107,7 +128,11 @@ impl RotationInstruction {
     }
 }
 
+/// Timing for jumps, calls, returns, restarts, and CPU control instructions.
 impl ControlInstruction {
+    /// Returns the T-cycle cost of an unconditional control instruction.
+    ///
+    /// Conditional variants require [`Self::t_cycles_conditional`] instead.
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             ControlInstruction::Rst(_) => 16,
@@ -123,6 +148,8 @@ impl ControlInstruction {
         }
     }
 
+    /// Returns the T-cycle cost of a conditional `JR`, `JP`, `CALL`, or `RET`
+    /// based on whether its condition was met (taken branches cost more).
     pub(crate) fn t_cycles_conditional(&self, condition_met: bool) -> u8 {
         match self {
             ControlInstruction::Jr(_) => {
@@ -158,7 +185,10 @@ impl ControlInstruction {
     }
 }
 
+/// Timing for CB-prefixed rotate and shift operations.
 impl CbRotation {
+    /// Returns the nominal T-cycle cost (`8` for register operands,
+    /// `16` for `(HL)` variants).
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             CbRotation::Rlc(_) => 8,
@@ -174,7 +204,10 @@ impl CbRotation {
     }
 }
 
+/// Timing for all CB-prefixed instructions.
 impl CbInstruction {
+    /// Returns the nominal T-cycle cost, delegating rotations to
+    /// [`CbRotation::t_cycles`].
     pub(crate) fn t_cycles(&self) -> u8 {
         match self {
             CbInstruction::Bit(_, _) => 8,

@@ -1,10 +1,16 @@
-//! Game Boy CPU rotation instructions.
+//! Game Boy CPU rotate and shift instructions.
 //!
-//! Implements accumulator rotation operations and their affected flags.
+//! [`Cpu::execute_rotation`] handles the accumulator-only opcodes `RLCA`,
+//! `RLA`, `RRCA`, and `RRA`, which clear `Z`, `N`, and `H` and set `C` to the
+//! bit shifted out. [`Cpu::execute_cb_rotation`] handles the CB-prefixed
+//! rotations, shifts, and `SWAP` on either a register or `(HL)`; these set `Z`
+//! when the result is zero, clear `N` and `H`, and set `C` to the shifted-out
+//! bit (always clearing `C` for `SWAP`).
 
 use crate::cpu::{CbRotation, Cpu, RotationInstruction};
 
 impl Cpu {
+    /// Sets rotation flags: `Z = is_zero`, `N = 0`, `H = 0`, `C = carry`.
     fn set_rotation_flags(&mut self, is_zero: bool, carry: bool) {
         self.registers.set_zero(is_zero);
         self.registers.set_subtract(false);
@@ -12,7 +18,8 @@ impl Cpu {
         self.registers.set_carry(carry);
     }
 
-    /// Executes a CPU rotation instruction.
+    /// Executes an accumulator rotation instruction and returns its T-cycle
+    /// cost (always `4`).
     pub(crate) fn execute_rotation(&mut self, instruction: RotationInstruction) -> u8 {
         let t_cycles = instruction.t_cycles();
 
@@ -59,7 +66,10 @@ impl Cpu {
         t_cycles
     }
 
-    /// Executes a CB-prefixed CPU rotation instruction.
+    /// Executes a CB-prefixed rotate, shift, or `SWAP` instruction.
+    ///
+    /// Operands in `(HL)` use `tick_read`/`tick_write`; the caller supplies the
+    /// T-cycle cost via [`CbRotation::t_cycles`].
     pub(crate) fn execute_cb_rotation(&mut self, instruction: CbRotation) {
         match instruction {
             CbRotation::Rlc(register) => {

@@ -1,7 +1,15 @@
 //! Game Boy CPU registers and flags.
 //!
-//! Provides access to the CPU registers and their individual flags.
+//! [`Registers`] holds the 8-bit registers `A, F, B, C, D, E, H, L` and the
+//! 16-bit `SP` and `PC`. `F` stores the four DMG flags in its upper nibble:
+//! `Z` (bit 7), `N` (bit 6), `H` (bit 5), and `C` (bit 4); the lower nibble is
+//! always read as zero on real hardware.
 
+/// Architectural register file of the SM83 CPU.
+///
+/// Accessors follow `get_<name>` / `set_<name>` naming for each 8-bit
+/// register, 16-bit register pair (`af`, `bc`, `de`, `hl`), flag (`zero`,
+/// `subtract`, `half_carry`, `carry`), and `pc`/`sp`.
 pub struct Registers {
     a: u8,
     f: u8,
@@ -15,13 +23,17 @@ pub struct Registers {
     pc: u16,
 }
 
+/// Bit position of the zero flag in `F`.
 const SHIFT_ZERO: u8 = 7;
+/// Bit position of the subtract flag in `F`.
 const SHIFT_SUB: u8 = 6;
+/// Bit position of the half-carry flag in `F`.
 const SHIFT_HCARRY: u8 = 5;
+/// Bit position of the carry flag in `F`.
 const SHIFT_CARRY: u8 = 4;
 
 impl Registers {
-    /// State at power-on: everything zeroed, execution starts at $0000
+    /// State at power-on: everything zeroed, execution starts at `$0000`
     /// (the boot ROM sets up the rest).
     pub fn power_on() -> Self {
         Self {
@@ -39,7 +51,8 @@ impl Registers {
     }
 
     /// State after the DMG boot ROM hands control to the cartridge
-    /// (default values as seen in Pan Docs).
+    /// (`AF=01B0`, `BC=0013`, `DE=00D8`, `HL=014D`, `SP=FFFE`, `PC=0100`;
+    /// values as documented in Pan Docs).
     pub fn post_boot() -> Self {
         Self {
             a: 0x01,
@@ -60,21 +73,27 @@ impl Registers {
         Self::post_boot()
     }
 
+    /// Returns the `A` (accumulator) register.
     pub fn get_a(&self) -> u8 {
         self.a
     }
 
+    /// Sets the `A` (accumulator) register.
     pub fn set_a(&mut self, value: u8) {
         self.a = value
     }
 
+    /// Returns the `B` register.
     pub fn get_b(&self) -> u8 {
         self.b
     }
 
+    /// Sets the `B` register.
     pub fn set_b(&mut self, value: u8) {
         self.b = value
     }
+
+    /// Returns the `C` register.
     pub fn get_c(&self) -> u8 {
         self.c
     }
@@ -119,6 +138,10 @@ impl Registers {
         ((self.a as u16) << 8) | self.f as u16
     }
 
+    /// Writes the `AF` pair.
+    ///
+    /// The low nibble of `F` is stored as given here; `POP AF` masks it to
+    /// `0xFFF0` before calling this method so the unused flag bits stay zero.
     pub fn set_af(&mut self, value: u16) {
         self.a = (value >> 8) as u8;
         self.f = (value & 0x00FF) as u8;
@@ -151,22 +174,27 @@ impl Registers {
         self.l = (value & 0x00FF) as u8;
     }
 
+    /// Returns the zero flag (`Z`, bit 7 of `F`).
     pub fn get_zero(&self) -> bool {
         ((self.f >> SHIFT_ZERO) & 0b1) != 0
     }
 
+    /// Returns the subtract flag (`N`, bit 6 of `F`).
     pub fn get_subtract(&self) -> bool {
         ((self.f >> SHIFT_SUB) & 0b1) != 0
     }
 
+    /// Returns the half-carry flag (`H`, bit 5 of `F`).
     pub fn get_half_carry(&self) -> bool {
         ((self.f >> SHIFT_HCARRY) & 0b1) != 0
     }
 
+    /// Returns the carry flag (`C`, bit 4 of `F`).
     pub fn get_carry(&self) -> bool {
         ((self.f >> SHIFT_CARRY) & 0b1) != 0
     }
 
+    /// Sets or clears `Z`, preserving the other flag bits.
     pub fn set_zero(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_ZERO;
         if is_enable {
@@ -176,6 +204,7 @@ impl Registers {
         }
     }
 
+    /// Sets or clears `N`, preserving the other flag bits.
     pub fn set_subtract(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_SUB;
         if is_enable {
@@ -185,6 +214,7 @@ impl Registers {
         }
     }
 
+    /// Sets or clears `H`, preserving the other flag bits.
     pub fn set_half_carry(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_HCARRY;
         if is_enable {
@@ -194,6 +224,7 @@ impl Registers {
         }
     }
 
+    /// Sets or clears `C`, preserving the other flag bits.
     pub fn set_carry(&mut self, is_enable: bool) {
         let mask: u8 = 1 << SHIFT_CARRY;
         if is_enable {

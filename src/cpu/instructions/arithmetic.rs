@@ -1,10 +1,21 @@
 //! Game Boy CPU arithmetic and logical instructions.
 //!
-//! Implements arithmetic operations, flag manipulation, and logical operations.
+//! Implements 8-bit and 16-bit increments/decrements, accumulator arithmetic
+//! (`ADD`, `ADC`, `SUB`, `SBC`, `CP`), bitwise logic (`AND`, `OR`, `XOR`), and
+//! flag instructions (`DAA`, `CPL`, `SCF`, `CCF`). All operations wrap on
+//! overflow and follow DMG flag rules: `N` is `0` for addition and `1` for
+//! subtraction, `H` signals a low-nibble carry/borrow, and `C` signals a
+//! full-byte/word carry/borrow. `CP` computes the same flags as `SUB` without
+//! writing `A`; `AND` sets `H = 1`, while `OR`/`XOR` clear `H` and `C`.
+//!
+//! `INC16`/`DEC16` spend one internal M-cycle and check for OAM write
+//! corruption at the original 16-bit register value during OAM search.
 
 use crate::cpu::{Cpu, instructions::ArithmeticInstruction};
 
 impl Cpu {
+    /// Increments an 8-bit value, updating `Z`, `N = 0`, and `H` (carry from
+    /// the low nibble) while preserving `C`.
     fn increment_8bit(&mut self, register: u8) -> u8 {
         let new_register = register.wrapping_add(1);
 
@@ -15,6 +26,8 @@ impl Cpu {
         new_register
     }
 
+    /// Decrements an 8-bit value, updating `Z`, `N = 1`, and `H` (borrow from
+    /// the low nibble) while preserving `C`.
     fn decrement_8bit(&mut self, register: u8) -> u8 {
         let new_register = register.wrapping_sub(1);
 
@@ -25,6 +38,7 @@ impl Cpu {
         new_register
     }
 
+    /// Sets `H` and `C` for an 8-bit addition (`A + value`).
     fn set_add_carry_flags8(&mut self, register: u8, value: u8) {
         self.registers
             .set_half_carry((register & 0x0F) + (value & 0x0F) > 0x0F);
@@ -32,12 +46,14 @@ impl Cpu {
             .set_carry((register as u16) + (value as u16) > 0xFF);
     }
 
+    /// Sets `H` and `C` for an 8-bit subtraction (`A - value`).
     fn set_sub_borrow_flags8(&mut self, register: u8, value: u8) {
         self.registers
             .set_half_carry((register & 0x0F) < (value & 0x0F));
         self.registers.set_carry(register < value);
     }
 
+    /// Sets `H` and `C` for a 16-bit addition (`HL + value`).
     fn set_add_carry_flags16(&mut self, register: u16, value: u16) {
         self.registers
             .set_half_carry((register & 0x0FFF) + (value & 0x0FFF) > 0x0FFF);
@@ -45,6 +61,7 @@ impl Cpu {
             .set_carry((register as u32) + (value as u32) > 0xFFFF);
     }
 
+    /// Sets `H` and `C` for an 8-bit addition with carry-in (`ADC`).
     fn set_add_carry_flags_with_carry_in(&mut self, register: u8, value: u8, carry: u8) {
         let has_half_carry = (register & 0x0F) + (value & 0x0F) + carry > 0x0F;
         let has_carry = (register as u16) + (value as u16) + (carry as u16) > 0xFF;
@@ -53,6 +70,7 @@ impl Cpu {
         self.registers.set_carry(has_carry);
     }
 
+    /// Sets `H` and `C` for an 8-bit subtraction with borrow-in (`SBC`).
     fn set_sub_borrow_flags_with_borrow_in(&mut self, register: u8, value: u8, borrow: u8) {
         let has_half_borrow = (register & 0x0F) < (value & 0x0F) + borrow;
         let has_borrow = (register as u16) < (value as u16) + (borrow as u16);
@@ -61,6 +79,7 @@ impl Cpu {
         self.registers.set_carry(has_borrow);
     }
 
+    /// Sets flags after `AND`: `Z` from the result, `N = 0`, `H = 1`, `C = 0`.
     fn set_and_flags(&mut self, value: u8) {
         self.registers.set_zero(value == 0);
         self.registers.set_subtract(false);
@@ -68,6 +87,10 @@ impl Cpu {
         self.registers.set_carry(false);
     }
 
+    /// Applies the decimal-adjust algorithm to `A` based on `N`, `H`, and `C`.
+    ///
+    /// On addition it may also set `C` when a BCD overflow correction is
+    /// applied; on subtraction it preserves `C`.
     fn apply_daa(&mut self, a: u8) -> u8 {
         let mut result = a;
 
@@ -90,6 +113,7 @@ impl Cpu {
         result
     }
 
+    /// Sets flags after `OR`/`XOR`: `Z` from the result, `N = H = C = 0`.
     fn set_or_flags(&mut self, value: u8) {
         self.registers.set_zero(value == 0);
         self.registers.set_subtract(false);
@@ -97,7 +121,12 @@ impl Cpu {
         self.registers.set_carry(false);
     }
 
-    /// Executes an arithmetic or logical CPU instruction.
+    /// Executes an arithmetic, logical, or flag instruction and returns its
+    /// T-cycle cost.
+    ///
+    /// `(HL)` operands are read/written via `tick_read`/`tick_write`, and
+    /// 16-bit register updates use internal M-cycles/OAM corruption hooks as
+    /// required by the timing model.
     pub(crate) fn execute_arithmetic(&mut self, instruction: ArithmeticInstruction) -> u8 {
         let t_cycles = instruction.t_cycles();
 

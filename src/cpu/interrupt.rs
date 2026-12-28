@@ -1,24 +1,33 @@
-//! Game Boy CPU interrupt definitions.
+//! Game Boy CPU interrupt definitions and interrupt servicing.
 //!
-//! Defines the interrupt types and their corresponding vectors and flags.
+//! There are five maskable interrupts, ordered by the bit index in `IE`/`IF`
+//! (which is also their hardware priority order). [`Cpu::check_interruption`]
+//! selects the highest-priority enabled and requested interrupt, and
+//! [`Cpu::handle_interruption`] spends 20 T-cycles clearing `IME`, pushing `PC`,
+//! clearing the served `IF` bit, and jumping to the interrupt vector.
 
 use crate::{
     cpu::Cpu,
     memory::map::{INTERRUPT_ENABLE_ADDRESS, INTERRUPT_FLAG_ADDRESS},
 };
 
-/// Represents a Game Boy hardware interrupt.
+/// Represents a Game Boy hardware interrupt, in ascending priority order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interruption {
+    /// End of the visible screen (`IF`/`IE` bit 0).
     VBlank,
+    /// PPU STAT conditions (`IF`/`IE` bit 1).
     LcdStat,
+    /// Timer overflow (`IF`/`IE` bit 2).
     Timer,
+    /// Serial transfer complete (`IF`/`IE` bit 3).
     Serial,
+    /// Joypad button transition (`IF`/`IE` bit 4).
     Joypad,
 }
 
 impl Interruption {
-    /// Returns the interrupt vector address.
+    /// Returns the interrupt handler vector in high memory (`$0040..=$0060`).
     pub fn vector(&self) -> u16 {
         match self {
             Interruption::VBlank => 0x0040,
@@ -28,6 +37,7 @@ impl Interruption {
             Interruption::Joypad => 0x0060,
         }
     }
+    /// Returns the bit index in `IE`/`IF`, which also defines priority order.
     pub fn bit(&self) -> u8 {
         match self {
             Interruption::VBlank => 0,
@@ -37,11 +47,13 @@ impl Interruption {
             Interruption::Joypad => 4,
         }
     }
+    /// Returns the 20 T-cycles (5 M-cycles) spent dispatching any interrupt.
     pub fn t_cycles(&self) -> u8 {
         20
     }
 }
 
+/// Maps an `IE`/`IF` bit index (`0..=4`) to its interrupt.
 fn interruption_bit(bit: u8) -> Interruption {
     match bit {
         0 => Interruption::VBlank,
@@ -54,7 +66,8 @@ fn interruption_bit(bit: u8) -> Interruption {
 }
 
 impl Cpu {
-    /// Returns the highest-priority interrupt that can currently be serviced.
+    /// Returns the highest-priority interrupt enabled in `IE` and requested
+    /// in `IF`, or `None` if there is none.
     pub(crate) fn check_interruption(&mut self) -> Option<Interruption> {
         let interrupt_enable = self.bus.read(INTERRUPT_ENABLE_ADDRESS);
         let interrupt_flag = self.bus.read(INTERRUPT_FLAG_ADDRESS);

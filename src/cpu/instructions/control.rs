@@ -1,10 +1,23 @@
 //! Game Boy CPU control flow instructions.
 //!
-//! Implements jumps, relative jumps, calls, returns, and restart instructions.
+//! Implements jumps (`JP`, `JR`, `JP HL`), calls (`CALL`, `RST`), returns
+//! (`RET`, `RETI`), `STOP`, `HALT`, and the interrupt-enable/disable
+//! instructions `EI` and `DI`. Taken conditional branches spend extra internal
+//! cycles; see [`ControlInstruction::t_cycles_conditional`].
+//!
+//! Hardware quirks modeled here:
+//! - `STOP` consumes a following dummy byte and only enters the stopped state
+//!   if neither a joypad button is active nor an interrupt is pending (full
+//!   speed switch / wake-up behavior is still a TODO).
+//! - `HALT` sets the `HALT` bug when `IME` is off and an interrupt is pending,
+//!   causing the next opcode fetch to repeat the PC (see [`Cpu::fetch`]).
+//! - `EI` schedules IME to be enabled *after* the following instruction,
+//!   applied by [`Cpu::check_ime`]; `DI` clears both IME and that schedule.
 
 use crate::cpu::{Condition, ControlInstruction, Cpu};
 
 impl Cpu {
+    /// Evaluates an optional flag condition; `None` means unconditional.
     fn should_i_jump(&self, condition: Option<Condition>) -> bool {
         match condition {
             None => true,
@@ -15,7 +28,11 @@ impl Cpu {
         }
     }
 
-    /// Executes a CPU control flow instruction.
+    /// Executes a control flow instruction and returns its T-cycle cost.
+    ///
+    /// Operand bytes are read with [`Cpu::fetch`]; taken branches additionally
+    /// tick internal M-cycles and push/pop the return address where required.
+    /// `RETI` re-enables `IME` immediately, unlike `EI`.
     pub(crate) fn execute_control(&mut self, instruction: ControlInstruction) -> u8 {
         match instruction {
             ControlInstruction::Jr(condition) => {

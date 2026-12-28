@@ -1,7 +1,16 @@
+//! Game Boy CB-prefixed bit manipulation instructions.
+//!
+//! Handles `BIT b,r`, `BIT b,(HL)`, `RES b,r`, `RES b,(HL)`, `SET b,r`, and
+//! `SET b,(HL)`, delegating the CB rotate/shift family to
+//! [`Cpu::execute_cb_rotation`] in `rotation`. `BIT` sets `Z` when the tested
+//! bit is `0`, clears `N`, sets `H`, and leaves `C` untouched. `(HL)`
+//! variants perform a read-modify-write on the bus, costing more T-cycles
+//! than their register counterparts (see [`CbInstruction::t_cycles`]).
+
 use crate::cpu::{CbInstruction, Cpu};
 
 impl Cpu {
-    /// Executes a CB-prefixed instruction.
+    /// Executes a decoded CB-prefixed instruction and returns its T-cycle cost.
     pub(crate) fn execute_cb(&mut self, instruction: CbInstruction) -> u8 {
         let t_cycles = instruction.t_cycles();
 

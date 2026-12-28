@@ -1,6 +1,21 @@
-//! Game Boy CPU implementation.
+//! Game Boy SM83 CPU implementation.
 //!
-//! Handles instruction fetching, decoding, execution, and CPU registers.
+//! [`Cpu`] owns the register file (`registers::Registers` — private to this
+//! module) and the [`MemoryBus`]. Its execution loop is driven by [`Cpu::step`],
+//! which fetches an opcode, decodes it via `instructions::decode` (or
+//! `instructions::decode_cb` after a `0xCB` prefix), and dispatches execution
+//! to the instruction family modules under `instructions`.
+//!
+//! Timing is expressed in T-cycles (4 per M-cycle). Every CPU memory access
+//! advances the bus by 4 T-cycles through `tick_read`/`tick_write`, and internal
+//! delays use `tick_internal`, keeping the PPU, APU, timer, and DMA in sync.
+//! `step` debug-asserts that the number of cycles actually ticked matches the
+//! value returned to the caller.
+//!
+//! Hardware quirks implemented here include the delayed `EI` interrupt enable,
+//! the `HALT` bug when interrupts are pending with `IME` off, interrupt
+//! servicing with `IE` corruption at `$FFFF`, and OAM corruption hooks for
+//! CPU accesses during the PPU's OAM search.
 
 mod instructions;
 mod interrupt;
@@ -16,28 +31,39 @@ use log::debug;
 use registers::Registers;
 use std::io;
 
+/// Cycles consumed when `STOP` is active or a HALT wakes without IME.
 const NON_CYCLES: u8 = 0x00;
+/// Cycles consumed by one idle M-cycle while halted.
 const HALT_CYCLES: u8 = 0x04;
+/// T-cycles per memory access (one M-cycle).
 const TICK_CYCLES: u8 = 0x04;
 
+/// Start of the OAM region whose CPU accesses can trigger OAM corruption.
 const OAM_START_ADDRESS: u16 = 0xFE00;
+/// End of the OAM region (includes unusable memory up to `$FEFF`).
 const OAM_END_ADDRESS: u16 = 0xFEFF;
 
 /// Represents the Game Boy CPU and its connection to the memory bus.
 pub struct Cpu {
     registers: Registers,
     bus: MemoryBus,
+    /// Interrupt master enable; gates interrupt dispatch.
     ime: bool,
+    /// Delayed IME enable scheduled by `EI`, applied before the next instruction.
     ime_schedule: bool,
+    /// True while executing in low-power HALT state.
     halted: bool,
+    /// HALT bug active: the next opcode fetch skips the PC increment once.
     halt_bug: bool,
+    /// True after `STOP` (no cycles are consumed until a wake-up is modeled).
     stopped: bool,
+    /// Total T-cycles produced by CPU-ticked operations.
     total_t_cycles: u64,
 }
 
 impl Cpu {
-    /// Creates a new CPU with initialized registers and the program counter
-    /// set to the game's entry point.
+    /// Creates a CPU using power-on registers when a boot ROM is enabled, or
+    /// DMG post-boot registers (`PC = $0100`) otherwise.
     pub fn new(bus: MemoryBus) -> Self {
         let registers = if bus.is_boot_rom_enabled() {
             Registers::power_on()
@@ -57,30 +83,38 @@ impl Cpu {
         }
     }
 
+    /// Returns the completed 160×144 shade-index framebuffer from the PPU.
     pub fn get_framebuffer(&self) -> &[u8] {
         self.bus.get_framebuffer()
     }
 
+    /// Drains queued stereo audio samples from the APU.
     pub fn take_audio_samples(&mut self) -> Vec<(f32, f32)> {
         self.bus.take_audio_samples()
     }
 
+    /// Persists battery-backed cartridge RAM, if any.
     pub fn save(&self) -> io::Result<()> {
         self.bus.save()
     }
 
+    /// Reads a byte from the bus without ticking any hardware clocks.
     pub fn peek(&self, address: u16) -> u8 {
         self.bus.read(address)
     }
 
+    /// Reports a button press to the joypad on the bus.
     pub fn joypad_press(&mut self, button: Button) {
         self.bus.joypad_press(button)
     }
 
+    /// Reports a button release to the joypad on the bus.
     pub fn joypad_release(&mut self, button: Button) {
         self.bus.joypad_release(button)
     }
 
+    /// Triggers read+write OAM corruption if `value` is an OAM address and the
+    /// PPU is in OAM search mode (e.g. `LD (HL+),A` / `LD A,(HL+)`).
     fn handle_oam_read_write_corruption(&mut self, value: u16) {
         let is_oam_address = (OAM_START_ADDRESS..=OAM_END_ADDRESS).contains(&value);
 
@@ -89,6 +123,8 @@ impl Cpu {
         }
     }
 
+    /// Triggers write OAM corruption if `value` is an OAM address and the PPU
+    /// is in OAM search mode (e.g. stack and 16-bit INC/DEC accesses).
     fn handle_oam_write_corruption(&mut self, value: u16) {
         let is_oam_address = (OAM_START_ADDRESS..=OAM_END_ADDRESS).contains(&value);
 
@@ -97,6 +133,7 @@ impl Cpu {
         }
     }
 
+    /// Performs a bus read and advances both the CPU and bus by one M-cycle.
     fn tick_read(&mut self, address: u16) -> u8 {
         self.total_t_cycles = self.total_t_cycles.wrapping_add(TICK_CYCLES as u64);
 
@@ -106,6 +143,7 @@ impl Cpu {
         value
     }
 
+    /// Performs a bus write and advances both the CPU and bus by one M-cycle.
     fn tick_write(&mut self, address: u16, value: u8) {
         self.total_t_cycles = self.total_t_cycles.wrapping_add(TICK_CYCLES as u64);
 
@@ -113,6 +151,7 @@ impl Cpu {
         self.bus.tick(TICK_CYCLES);
     }
 
+    /// Advances the CPU and bus by `m_cycles` M-cycles without a memory access.
     fn tick_internal(&mut self, m_cycles: u8) {
         let amount_t_cycles = TICK_CYCLES * m_cycles;
         self.total_t_cycles = self.total_t_cycles.wrapping_add(amount_t_cycles as u64);
@@ -120,11 +159,15 @@ impl Cpu {
         self.bus.tick(amount_t_cycles);
     }
 
+    /// Returns the total number of T-cycles produced by CPU-ticked operations.
     pub fn get_total_ticks(&self) -> u64 {
         self.total_t_cycles
     }
 
     /// Fetches the next opcode from memory and advances the program counter.
+    ///
+    /// When the HALT bug is active, the PC is not incremented for this fetch
+    /// and the bug flag is cleared.
     fn fetch(&mut self) -> u8 {
         let pc = self.registers.get_pc();
         let opcode = self.tick_read(pc);
@@ -180,7 +223,10 @@ impl Cpu {
         }
     }
 
-    /// Sets the flags affected by an SP plus immediate offset operation.
+    /// Sets Z=0, N=0, H and C for `ADD SP,e8` and `LD HL,SP+e8`.
+    ///
+    /// Half-carry and carry are computed from the low nibble/byte of the signed
+    /// offset treated as an unsigned byte, as on DMG hardware.
     fn set_flags_sp_plus_immediate(&mut self, sp: u16, offset: i8) {
         let offset = offset as u8;
 
@@ -193,7 +239,7 @@ impl Cpu {
             .set_carry((sp & 0x00FF) + offset as u16 > 0x00FF);
     }
 
-    /// Enables IME if the previous instruction scheduled it.
+    /// Enables IME at the start of the instruction following `EI`.
     fn check_ime(&mut self, pending_ime: bool) {
         if pending_ime {
             self.ime = true;
@@ -201,7 +247,8 @@ impl Cpu {
         }
     }
 
-    /// Executes the instruction and returns its T-Cycles.
+    /// Applies scheduled IME and dispatches a decoded instruction to its
+    /// family executor, returning the consumed T-cycles.
     fn execute(&mut self, instruction: Instruction) -> u8 {
         self.check_ime(self.ime_schedule);
 
@@ -226,11 +273,15 @@ impl Cpu {
         }
     }
 
+    /// Takes the next captured serial byte from the bus, if any.
     pub fn take_serial_output(&mut self) -> Option<u8> {
         self.bus.take_serial_output()
     }
 
-    /// Executes one CPU step and returns the number of T-Cycles consumed.
+    /// Executes one CPU step and returns the number of T-cycles consumed.
+    ///
+    /// Priority: `STOP` (0 cycles) → `HALT` wait/wake → enabled interrupt with
+    /// `IE & IF != 0` → fetch, decode, and execute one instruction.
     pub fn step(&mut self) -> u8 {
         let pc = self.registers.get_pc();
         debug!(
@@ -272,6 +323,8 @@ impl Cpu {
         real_t
     }
 
+    /// Advances one M-cycle while halted, waking when an interrupt in
+    /// `IE & IF` appears; services it only when `IME` is enabled.
     fn step_halted(&mut self) -> u8 {
         debug!(target: "Halt Mode", "Starting...");
         let prev_ticks = self.get_total_ticks();
