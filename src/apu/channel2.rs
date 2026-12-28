@@ -245,227 +245,182 @@ mod tests {
 
     use super::*;
 
-    const NR22_DAC_MASK: u8 = 0xF8;
-    const FREQUENCY_MAX: u16 = 0x07FF;
-    const FREQUENCY_TIMER_MULTIPLIER: u16 = 4;
-    const NR24_FREQUENCY_MASK: u8 = 0b0000_0111;
-    const NR22_INITIAL_VOLUME_SHIFT: u32 = 4;
+    const DAC_ENABLED: u8 = 0xF8;
+    const DUTY_3: u8 = 0b1100_0000; // high at duty positions 1..=6
+    const MAX_FREQUENCY: u16 = 0x07FF;
 
-    #[test]
-    fn registers_return_expected_values_after_writes() {
+    /// Sets NR21..NR24 and triggers the channel with the given frequency.
+    fn triggered(nr21: u8, nr22: u8, frequency: u16) -> Channel2 {
         let mut channel = Channel2::new();
-
-        let nr21_value = 0b1000_1010;
-        let nr22_value = 0b1100_0101;
-        let nr23_value = 0b0110_1010;
-        let nr24_value = 0b0100_0011;
-
-        channel.write(NR21_ADDRESS, nr21_value);
-        channel.write(NR22_ADDRESS, nr22_value);
-        channel.write(NR23_ADDRESS, nr23_value);
-        channel.write(NR24_ADDRESS, nr24_value);
-
-        assert_eq!(channel.read(NR21_ADDRESS), nr21_value | NR21_READ_MASK);
-        assert_eq!(channel.read(NR22_ADDRESS), nr22_value);
-        assert_eq!(channel.read(NR23_ADDRESS), NR23_READ_VALUE);
-        assert_eq!(channel.read(NR24_ADDRESS), nr24_value | NR24_READ_MASK);
-    }
-
-    #[test]
-    fn channel_starts_inactive() {
-        let channel = Channel2::new();
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn trigger_activates_channel_when_dac_is_enabled() {
-        let mut channel = Channel2::new();
-
-        channel.write(NR22_ADDRESS, NR22_DAC_MASK);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-
-        assert!(channel.is_active());
-    }
-
-    #[test]
-    fn trigger_does_not_activate_channel_when_dac_is_disabled() {
-        let mut channel = Channel2::new();
-
-        channel.write(NR22_ADDRESS, 0);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn disabling_dac_deactivates_channel() {
-        let mut channel = Channel2::new();
-
-        channel.write(NR22_ADDRESS, NR22_DAC_MASK);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-        channel.write(NR22_ADDRESS, 0);
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn frequency_uses_low_byte_and_three_high_bits() {
-        let mut channel = Channel2::new();
-
-        channel.write(NR23_ADDRESS, 0xA5);
-        channel.write(NR24_ADDRESS, 0x05);
-
-        let expected = (u16::from(0x05_u8) << u8::BITS) | u16::from(0xA5_u8);
-
-        assert_eq!(channel.get_frequency(), expected);
-    }
-
-    #[test]
-    fn frequency_period_is_calculated_from_frequency() {
-        let mut channel = Channel2::new();
-
-        let frequency = 1024;
-
-        channel.write(NR23_ADDRESS, frequency as u8);
-        channel.write(NR24_ADDRESS, (frequency >> u8::BITS) as u8);
-
-        let expected = (FREQUENCY_MAX + 1 - frequency) * FREQUENCY_TIMER_MULTIPLIER;
-
-        assert_eq!(channel.get_frequency_period(), expected);
-    }
-
-    #[test]
-    fn inactive_channel_outputs_zero() {
-        let channel = Channel2::new();
-
-        assert_eq!(channel.get_output(), 0);
-    }
-
-    #[test]
-    fn channel_outputs_zero_immediately_after_trigger() {
-        let mut channel = Channel2::new();
-
-        let nr22 = 0xF0;
-
+        channel.write(NR21_ADDRESS, nr21);
         channel.write(NR22_ADDRESS, nr22);
-        channel.write(NR21_ADDRESS, 0b1000_0000);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-
-        assert_eq!(channel.get_output(), 0);
-    }
-
-    #[test]
-    fn active_channel_outputs_volume_on_high_duty_step() {
-        let mut channel = Channel2::new();
-
-        let nr22 = 0xF0;
-        let frequency = 2047;
-
-        channel.write(NR22_ADDRESS, nr22);
-        channel.write(NR21_ADDRESS, 0b1000_0000);
         channel.write(NR23_ADDRESS, frequency as u8);
         channel.write(
             NR24_ADDRESS,
-            ((frequency >> u8::BITS) as u8 & NR24_FREQUENCY_MASK) | NR24_TRIGGER_MASK,
+            NR24_TRIGGER_MASK | ((frequency >> 8) as u8 & 0b0000_0111),
         );
+        channel
+    }
 
-        for _ in 0..(FREQUENCY_TIMER_MULTIPLIER * 5) {
+    /// Advances one frequency period, enough to leave a duty-3 high step.
+    fn tick_to_high_duty(channel: &mut Channel2, frequency: u16) {
+        for _ in 0..pulse::get_frequency_period(frequency) {
             channel.tick();
         }
-
-        let expected = nr22 >> 4;
-
-        assert_eq!(channel.get_output(), expected);
     }
 
     #[test]
-    fn trigger_initializes_envelope_volume() {
+    fn register_reads_apply_masks_and_unknown_address_reads_ff() {
         let mut channel = Channel2::new();
-        let initial_volume = 5;
+        channel.write(NR21_ADDRESS, 0b1000_1010);
+        channel.write(NR22_ADDRESS, 0b1100_0101);
+        channel.write(NR23_ADDRESS, 0b0110_1010);
+        channel.write(NR24_ADDRESS, 0b0100_0011);
 
-        let nr22 = initial_volume << NR22_INITIAL_VOLUME_SHIFT;
-
-        channel.write(NR22_ADDRESS, nr22);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-
-        assert_eq!(channel.envelope_volume, initial_volume);
+        assert_eq!(channel.read(NR21_ADDRESS), 0b1011_1111);
+        assert_eq!(channel.read(NR22_ADDRESS), 0b1100_0101);
+        assert_eq!(channel.read(NR23_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR24_ADDRESS), 0xFF);
+        assert_eq!(channel.read(0xFF20), 0xFF);
     }
 
     #[test]
-    fn trigger_initializes_envelope_timer() {
+    fn trigger_requires_dac_and_disabling_dac_stops_output() {
         let mut channel = Channel2::new();
-        let envelope_period = 3;
+        assert!(!channel.is_active());
+        assert_eq!(channel.get_output(), 0);
 
-        let nr22 = (5 << NR22_INITIAL_VOLUME_SHIFT) | NR22_DAC_MASK | envelope_period;
-
-        channel.write(NR22_ADDRESS, nr22);
+        channel.write(NR22_ADDRESS, 0x00);
         channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
+        assert!(!channel.is_active());
 
-        assert_eq!(channel.envelope_timer, envelope_period);
+        channel.write(NR22_ADDRESS, DAC_ENABLED);
+        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
+        assert!(channel.is_active());
+        assert_eq!(channel.get_output(), 0); // initial output suppressed
+
+        channel.write(NR22_ADDRESS, 0x00);
+        assert!(!channel.is_active());
+        assert_eq!(channel.get_output(), 0);
     }
 
     #[test]
-    fn trigger_initializes_envelope_timer_to_eight_when_period_is_zero() {
+    fn output_follows_duty_step_and_envelope_volume() {
+        let mut channel = triggered(DUTY_3, 0xA1, MAX_FREQUENCY); // volume 10, period 1, -
+        assert_eq!(channel.get_output(), 0);
+
+        tick_to_high_duty(&mut channel, MAX_FREQUENCY);
+        assert_eq!(channel.get_output(), 10);
+
+        for _ in 0..7 {
+            tick_to_high_duty(&mut channel, MAX_FREQUENCY); // position 0 (low duty step)
+        }
+        assert_eq!(channel.get_output(), 0);
+
+        channel.clock_envelope(); // 10 -> 9
+        tick_to_high_duty(&mut channel, MAX_FREQUENCY);
+        assert_eq!(channel.get_output(), 9);
+    }
+
+    #[test]
+    fn envelope_clamps_in_both_directions_and_holds_on_period_zero() {
+        let mut increasing = triggered(DUTY_3, 0xF9, MAX_FREQUENCY); // 15, period 1, +
+        for _ in 0..20 {
+            increasing.clock_envelope();
+        }
+        tick_to_high_duty(&mut increasing, MAX_FREQUENCY);
+        assert_eq!(increasing.get_output(), 0x0F);
+
+        let mut decreasing = triggered(DUTY_3, 0x02, MAX_FREQUENCY); // 0, period 2, -
+        for _ in 0..20 {
+            decreasing.clock_envelope();
+        }
+        tick_to_high_duty(&mut decreasing, MAX_FREQUENCY);
+        assert_eq!(decreasing.get_output(), 0);
+
+        let mut static_volume = triggered(DUTY_3, 0x58, MAX_FREQUENCY); // 5, period 0
+        for _ in 0..16 {
+            static_volume.clock_envelope();
+        }
+        tick_to_high_duty(&mut static_volume, MAX_FREQUENCY);
+        assert_eq!(static_volume.get_output(), 5);
+    }
+
+    #[test]
+    fn length_counter_disables_channel_only_when_length_enabled() {
+        let mut with_length = triggered(0xFF, DAC_ENABLED, 0); // length 63 -> 1 step
+        with_length.write(NR24_ADDRESS, NR24_LENGTH_ENABLE_MASK);
+        assert!(with_length.is_active());
+        with_length.clock_length();
+        assert!(!with_length.is_active());
+
+        let mut without_length = triggered(0xFF, DAC_ENABLED, 0);
+        without_length.write(NR24_ADDRESS, 0);
+        without_length.clock_length();
+        assert!(without_length.is_active());
+    }
+
+    #[test]
+    fn extra_length_clock_on_length_enable_and_trigger() {
         let mut channel = Channel2::new();
+        channel.write_with_extra_length_clock(NR21_ADDRESS, 0xFF, false); // 1 step left
+        channel.write_with_extra_length_clock(NR24_ADDRESS, NR24_LENGTH_ENABLE_MASK, true);
+        assert_eq!(channel.get_length_counter_for_test(), 0);
+        assert!(!channel.is_active());
 
-        let nr22 = (5 << NR22_INITIAL_VOLUME_SHIFT) | NR22_DAC_MASK;
-
-        channel.write(NR22_ADDRESS, nr22);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-
-        assert_eq!(channel.envelope_timer, 8);
-    }
-
-    #[test]
-    fn channel2_length_counter_can_be_written_when_apu_is_disabled() {
-        const NR52_ADDRESS: u16 = 0xFF26;
-        const NR21_ADDRESS: u16 = 0xFF16;
-
-        const APU_DISABLE: u8 = 0x00;
-        const LENGTH_VALUE: u8 = 10;
-        const EXPECTED_LENGTH_COUNTER: u16 = LENGTH_COUNTER_MAX - LENGTH_VALUE as u16;
-
-        let mut apu = Apu::new();
-
-        apu.write(NR52_ADDRESS, APU_DISABLE);
-        apu.write(NR21_ADDRESS, LENGTH_VALUE);
-
-        assert_eq!(
-            apu.channel2.get_length_counter_for_test(),
-            EXPECTED_LENGTH_COUNTER
+        channel.write(NR22_ADDRESS, DAC_ENABLED);
+        channel.write_with_extra_length_clock(
+            NR24_ADDRESS,
+            NR24_TRIGGER_MASK | NR24_LENGTH_ENABLE_MASK,
+            true,
         );
-        assert_eq!(apu.read(NR52_ADDRESS), 0x70);
+        assert!(channel.is_active());
+        assert_eq!(
+            channel.get_length_counter_for_test(),
+            LENGTH_COUNTER_MAX - 1
+        );
     }
 
     #[test]
-    fn reset_preserves_length_counter() {
-        const LENGTH_VALUE: u8 = 10;
-        const EXPECTED_LENGTH: u16 = LENGTH_COUNTER_MAX - LENGTH_VALUE as u16;
+    fn zombie_mode_on_nr22_write_changes_output() {
+        let mut channel = triggered(DUTY_3, 0xF0, MAX_FREQUENCY); // volume 15, period 0
+        tick_to_high_duty(&mut channel, MAX_FREQUENCY);
+        assert_eq!(channel.get_output(), 15);
 
-        let mut channel = Channel2::new();
-        channel.write_length_counter(LENGTH_VALUE);
+        channel.write(NR22_ADDRESS, 0x18); // +1 (period 0, timer running), then invert -> 0
+        assert_eq!(channel.get_output(), 0);
+    }
+
+    #[test]
+    fn reset_clears_state_but_preserves_length_counter() {
+        let mut channel = triggered(DUTY_3, DAC_ENABLED, MAX_FREQUENCY);
+        channel.write_length_counter(10);
+        tick_to_high_duty(&mut channel, MAX_FREQUENCY);
 
         channel.reset();
 
-        assert_eq!(channel.get_length_counter_for_test(), EXPECTED_LENGTH);
+        assert!(!channel.is_active());
+        assert_eq!(
+            channel.get_length_counter_for_test(),
+            LENGTH_COUNTER_MAX - 10
+        );
+        assert_eq!(channel.read(NR21_ADDRESS), 0x3F);
+        assert_eq!(channel.read(NR22_ADDRESS), 0x00);
+        assert_eq!(channel.read(NR23_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR24_ADDRESS), 0xBF);
     }
 
     #[test]
-    fn writing_envelope_register_applies_zombie_mode() {
-        let mut channel = Channel2::new();
+    fn length_counter_can_be_written_when_apu_is_disabled() {
+        let mut apu = Apu::new();
 
-        const INITIAL_ENVELOPE: u8 = 0xF0;
-        const UPDATED_ENVELOPE: u8 = 0x18;
-        const EXPECTED_VOLUME: u8 = 0;
+        apu.write(0xFF26, 0x00); // NR52: APU off
+        apu.write(NR21_ADDRESS, 10);
 
-        channel.write(NR22_ADDRESS, INITIAL_ENVELOPE);
-        channel.write(NR24_ADDRESS, NR24_TRIGGER_MASK);
-
-        assert!(channel.is_active());
-
-        channel.write(NR22_ADDRESS, UPDATED_ENVELOPE);
-
-        assert_eq!(channel.envelope_volume, EXPECTED_VOLUME);
+        assert_eq!(
+            apu.channel2.get_length_counter_for_test(),
+            LENGTH_COUNTER_MAX - 10
+        );
+        assert_eq!(apu.read(0xFF26), 0x70);
     }
 }
