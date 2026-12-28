@@ -93,7 +93,11 @@ impl Timer {
     }
 
     /// Advances the timer by one T-cycle.
-    /// Returns true when the timer interrupt (IF bit 2) must be requested.
+    ///
+    /// TIMA increments on a falling edge of the selected `sys_counter` bit
+    /// (gated by TAC enable). On overflow, TIMA is held at `0x00` for 4
+    /// T-cycles before `TMA` is reloaded and a timer interrupt is requested.
+    /// Returns `true` when the timer interrupt (IF bit 2) should be requested.
     pub fn tick(&mut self) -> bool {
         let mut interrupt_requested = false;
 
@@ -118,6 +122,7 @@ impl Timer {
         interrupt_requested
     }
 
+    /// Reads a timer register (`DIV`, `TIMA`, `TMA`, `TAC`); unmapped addresses return `0xFF`.
     pub fn read(&self, address: u16) -> u8 {
         match address {
             DIV_ADDRESS => (self.sys_counter >> 8) as u8,
@@ -128,6 +133,12 @@ impl Timer {
         }
     }
 
+    /// Writes a timer register.
+    ///
+    /// Writing `DIV` resets the internal counter (and may clock TIMA on a
+    /// falling edge). Writing `TIMA` during the reload window is ignored and
+    /// cancels a pending reload/interrupt; writing `TMA` during that window
+    /// also updates `TIMA`. Writing `TAC` can also create a falling edge.
     pub fn write(&mut self, address: u16, value: u8) {
         match address {
             DIV_ADDRESS => {
