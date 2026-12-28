@@ -1,3 +1,12 @@
+//! Desktop frontend (window, input, audio, and frame pacing).
+//!
+//! `run` starts a `winit` event loop that drives one [`Emulator`] instance.
+//! The frontend steps the emulator in small chunks, drains APU samples into an
+//! audio ring buffer, and renders the PPU framebuffer (scaled with a DMG-style
+//! grid/palette over a skin image) at ~59.73 FPS. It also handles keyboard
+//! input, fullscreen/screenshot shortcuts, and saves battery-backed cartridge
+//! RAM on exit.
+
 use pixels::{Pixels, ScalingMode, SurfaceTexture};
 use std::fs;
 use std::path::PathBuf;
@@ -370,6 +379,7 @@ impl ApplicationHandler for Frontend {
     }
 }
 
+/// Runs the desktop frontend until the window is closed or a fatal error occurs.
 pub fn run(emulator: Emulator) -> Result<(), EventLoopError> {
     let event_loop = EventLoop::new()?;
     let mut frontend = Frontend::new(emulator);

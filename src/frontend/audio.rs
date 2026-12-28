@@ -1,3 +1,8 @@
+//! Audio output backend for the desktop frontend.
+//!
+//! Opens the default CPAL output device (stereo `f32`, 44.1 kHz) and feeds
+//! interleaved samples from the emulator through a lock-free ring buffer.
+
 use cpal::{
     Device, Host, SampleFormat, Stream,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -8,6 +13,7 @@ const AUDIO_SAMPLE_RATE: u32 = 44_100;
 const AUDIO_CHANNELS: u16 = 2;
 const AUDIO_BUFFER_CAPACITY: usize = 8192;
 
+/// Owns the active CPAL output stream and the producer side of the sample queue.
 pub struct AudioOutput {
     _host: Host,
     _device: Device,
@@ -16,6 +22,7 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
+    /// Initializes the default audio output stream and sample ring buffer.
     pub fn new() -> Result<Self, String> {
         let host = cpal::default_host();
 
@@ -78,6 +85,8 @@ impl AudioOutput {
         })
     }
 
+    /// Queues stereo samples for playback; drops remaining samples if the
+    /// buffer is full (non-blocking).
     pub fn push_samples(&mut self, samples: Vec<(f32, f32)>) {
         for sample in samples {
             if self.producer.push(sample).is_err() {
