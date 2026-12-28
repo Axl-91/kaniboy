@@ -4,7 +4,7 @@
 //! (`0x00..=0x9F`) from `source << 8` into PPU OAM (`$FE00..=$FE9F`), one byte
 //! every 4 T-cycles, after an 8 T-cycle startup delay. Retriggering while a
 //! transfer is already running schedules a restart with its own delay
-//! ([`RESTART_DELAY`]).
+//! (`RESTART_DELAY`).
 //!
 //! [`MemoryBus::dma_tick`](crate::memory::MemoryBus) drives the controller once
 //! per T-cycle in three steps: [`Dma::consume_cycle`], optionally a byte copy
