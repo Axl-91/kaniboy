@@ -188,182 +188,207 @@ impl Default for Mbc3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cartridge::mbc::Mbc;
-    use crate::memory::map::CARTRIDGE_RAM_START;
+    use crate::memory::map::CARTRIDGE_RAM_END;
 
-    const ROM_BANK_ZERO: u8 = 0;
-    const FIRST_SWITCHABLE_ROM_BANK: u8 = 1;
-    const SECOND_SWITCHABLE_ROM_BANK: u8 = 2;
-    const LAST_ROM_BANK: u8 = 0x7F;
-    const INVALID_ROM_BANK_BITS: u8 = 0x80;
+    fn mbc3(ram_size: usize) -> Mbc3 {
+        Mbc3::new(false, ram_size)
+    }
 
-    const RAM_BANK_ZERO: u8 = 0;
-    const RAM_BANK_ONE: u8 = 1;
-    const RAM_BANK_TWO: u8 = 2;
-    const INVALID_RAM_BANK: u8 = 4;
-
-    const RAM_DISABLED_VALUE: u8 = 0xFF;
-    const RAM_ENABLE_COMMAND: u8 = 0x0A;
-    const RAM_DISABLE_COMMAND: u8 = 0x00;
-
-    const ROM_BANK_SELECT_ADDRESS: u16 = 0x2000;
-    const RAM_BANK_SELECT_ADDRESS: u16 = 0x4000;
-    const RAM_ENABLE_ADDRESS: u16 = 0x0000;
-
-    fn create_mbc3_with_four_ram_banks() -> Mbc3 {
-        Mbc3::new(false, RAM_BANK_SIZE * 4)
+    fn battery_mbc3(ram_size: usize) -> Mbc3 {
+        Mbc3::new(true, ram_size)
     }
 
     fn enable_ram(mbc: &mut Mbc3) {
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_COMMAND);
+        mbc.write(0x0000, 0x0A);
     }
 
-    #[test]
-    fn fixed_rom_bank_always_maps_bank_zero() {
-        let mbc = Mbc3::new(false, 0);
-
-        assert_eq!(mbc.read(0x0000), 0);
-        assert_eq!(mbc.read(0x3FFF), ROM_BANK_SIZE - 1);
+    fn assert_fixed_bank(mbc: &Mbc3) {
+        assert_eq!(mbc.read(FIXED_ROM_BANK_START), 0);
+        assert_eq!(mbc.read(FIXED_ROM_BANK_END), FIXED_ROM_BANK_END as usize);
     }
 
-    #[test]
-    fn switchable_rom_bank_defaults_to_bank_one() {
-        let mbc = Mbc3::new(false, 0);
-
+    fn assert_switchable_bank(mbc: &Mbc3, bank: usize) {
+        assert_eq!(mbc.read(SWITCHABLE_ROM_BANK_START), ROM_BANK_SIZE * bank);
         assert_eq!(
-            mbc.read(0x4000),
-            ROM_BANK_SIZE * FIRST_SWITCHABLE_ROM_BANK as usize
+            mbc.read(SWITCHABLE_ROM_BANK_END),
+            ROM_BANK_SIZE * bank + ROM_BANK_SIZE - 1
         );
     }
 
     #[test]
-    fn selecting_rom_bank_changes_switchable_rom_window() {
-        let mut mbc = Mbc3::new(false, 0);
-
-        mbc.write(ROM_BANK_SELECT_ADDRESS, SECOND_SWITCHABLE_ROM_BANK);
-
-        assert_eq!(
-            mbc.read(0x4000),
-            ROM_BANK_SIZE * SECOND_SWITCHABLE_ROM_BANK as usize
-        );
-    }
-
-    #[test]
-    fn selecting_rom_bank_zero_maps_bank_one() {
-        let mut mbc = Mbc3::new(false, 0);
-
-        mbc.write(ROM_BANK_SELECT_ADDRESS, ROM_BANK_ZERO);
-
-        assert_eq!(
-            mbc.read(0x4000),
-            ROM_BANK_SIZE * FIRST_SWITCHABLE_ROM_BANK as usize
-        );
-    }
-
-    #[test]
-    fn rom_bank_selection_uses_seven_bits() {
-        let mut mbc = Mbc3::new(false, 0);
-        let selected_value = LAST_ROM_BANK | INVALID_ROM_BANK_BITS;
-
-        mbc.write(ROM_BANK_SELECT_ADDRESS, selected_value);
-
-        assert_eq!(mbc.read(0x4000), ROM_BANK_SIZE * LAST_ROM_BANK as usize);
-    }
-
-    #[test]
-    fn ram_is_disabled_by_default() {
-        let mbc = create_mbc3_with_four_ram_banks();
-
-        assert!(!mbc.is_ram_enabled());
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), RAM_DISABLED_VALUE);
-    }
-
-    #[test]
-    fn writing_ram_while_disabled_has_no_effect() {
-        let mut mbc = create_mbc3_with_four_ram_banks();
-
-        mbc.write_ram(CARTRIDGE_RAM_START, 0x42);
-
-        enable_ram(&mut mbc);
-
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0);
-    }
-
-    #[test]
-    fn enabling_ram_allows_reading_and_writing() {
-        let mut mbc = create_mbc3_with_four_ram_banks();
-        let expected_value = 0x42;
-
-        enable_ram(&mut mbc);
-        mbc.write_ram(CARTRIDGE_RAM_START, expected_value);
-
-        assert!(mbc.is_ram_enabled());
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), expected_value);
-    }
-
-    #[test]
-    fn disabling_ram_prevents_access_again() {
-        let mut mbc = create_mbc3_with_four_ram_banks();
-        let expected_value = 0x42;
-
-        enable_ram(&mut mbc);
-        mbc.write_ram(CARTRIDGE_RAM_START, expected_value);
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_DISABLE_COMMAND);
-
-        assert!(!mbc.is_ram_enabled());
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), RAM_DISABLED_VALUE);
-    }
-
-    #[test]
-    fn ram_banks_are_independent() {
-        let mut mbc = create_mbc3_with_four_ram_banks();
-        let bank_zero_value = 0x12;
-        let bank_one_value = 0x34;
-
-        enable_ram(&mut mbc);
-
-        mbc.write(RAM_BANK_SELECT_ADDRESS, RAM_BANK_ZERO);
-        mbc.write_ram(CARTRIDGE_RAM_START, bank_zero_value);
-
-        mbc.write(RAM_BANK_SELECT_ADDRESS, RAM_BANK_ONE);
-        mbc.write_ram(CARTRIDGE_RAM_START, bank_one_value);
-
-        mbc.write(RAM_BANK_SELECT_ADDRESS, RAM_BANK_ZERO);
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), bank_zero_value);
-
-        mbc.write(RAM_BANK_SELECT_ADDRESS, RAM_BANK_ONE);
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), bank_one_value);
-    }
-
-    #[test]
-    fn invalid_ram_bank_does_not_access_ram() {
-        let mut mbc = create_mbc3_with_four_ram_banks();
-
-        enable_ram(&mut mbc);
-        mbc.write(RAM_BANK_SELECT_ADDRESS, INVALID_RAM_BANK);
-        mbc.write_ram(CARTRIDGE_RAM_START, 0x42);
-
-        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), RAM_DISABLED_VALUE);
-    }
-
-    #[test]
-    fn ram_bank_selection_is_reported() {
-        let mut mbc = create_mbc3_with_four_ram_banks();
-
-        mbc.write(RAM_BANK_SELECT_ADDRESS, RAM_BANK_TWO);
-
-        assert_eq!(mbc.get_ram_bank(), RAM_BANK_TWO);
-    }
-
-    #[test]
-    fn default_starts_with_rom_bank_one_and_ram_disabled() {
+    fn default_starts_with_rom_bank_1_and_disabled_ram() {
         let mbc = Mbc3::default();
 
-        assert_eq!(
-            mbc.read(0x4000),
-            ROM_BANK_SIZE * FIRST_SWITCHABLE_ROM_BANK as usize
-        );
+        assert_fixed_bank(&mbc);
+        assert_switchable_bank(&mbc, 1);
+        assert!(!mbc.has_battery());
         assert!(!mbc.is_ram_enabled());
+        assert_eq!(mbc.get_ram_bank(), 0);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), DISABLED_RAM_VALUE);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid cartridge address")]
+    fn rejects_out_of_range_rom_address() {
+        Mbc3::default().read(CARTRIDGE_RAM_END + 1);
+    }
+
+    #[test]
+    fn control_registers_span_their_full_windows() {
+        let mut mbc = mbc3(RAM_BANK_SIZE * 4);
+
+        for address in [RAM_ENABLE_START, 0x1000, RAM_ENABLE_END] {
+            mbc.write(address, 0x0A);
+            assert!(mbc.is_ram_enabled(), "enable at {address:#06X}");
+            mbc.write(address, 0x00);
+            assert!(!mbc.is_ram_enabled(), "disable at {address:#06X}");
+        }
+
+        for address in [ROM_BANK_SELECT_START, 0x3000, ROM_BANK_SELECT_END] {
+            mbc.write(address, 0x05);
+            assert_switchable_bank(&mbc, 5);
+        }
+
+        for address in [RAM_BANK_SELECT_START, 0x5000, RAM_BANK_SELECT_END] {
+            mbc.write(address, 2);
+            assert_eq!(mbc.get_ram_bank(), 2);
+        }
+
+        // RTC latch writes are ignored and must not disturb ROM/RAM banking.
+        enable_ram(&mut mbc);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x5A);
+        for address in [0x6000, 0x7000, 0x7FFF] {
+            mbc.write(address, 0x01);
+            assert_eq!(mbc.get_ram_bank(), 2);
+            assert!(mbc.is_ram_enabled());
+            assert_switchable_bank(&mbc, 5);
+            assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x5A);
+        }
+    }
+
+    #[test]
+    fn rom_bank_uses_seven_bits_and_remaps_zero_to_one() {
+        for value in 0..=u8::MAX {
+            let mut mbc = Mbc3::default();
+            mbc.write(0x2000, value);
+            let expected = match value & ROM_BANK_MASK {
+                0 => 1,
+                bank => bank,
+            };
+            assert_switchable_bank(&mbc, expected as usize);
+            assert_fixed_bank(&mbc);
+        }
+    }
+
+    #[test]
+    fn ram_enable_checks_only_lower_nibble() {
+        for value in 0..=u8::MAX {
+            let mut mbc = mbc3(RAM_BANK_SIZE);
+            mbc.write(0x0000, value);
+            let enabled = value & 0x0F == RAM_ENABLE_VALUE;
+            assert_eq!(mbc.is_ram_enabled(), enabled, "value {value:#04X}");
+            assert_eq!(
+                mbc.read_ram(CARTRIDGE_RAM_START),
+                if enabled { 0 } else { DISABLED_RAM_VALUE }
+            );
+        }
+    }
+
+    #[test]
+    fn ram_banks_are_independent_and_selectable() {
+        let mut mbc = mbc3(RAM_BANK_SIZE * 4);
+        enable_ram(&mut mbc);
+
+        for bank in 0..4u8 {
+            mbc.write(0x4000, bank);
+            assert_eq!(mbc.get_ram_bank(), bank);
+            mbc.write_ram(CARTRIDGE_RAM_START, 0x10 + bank);
+            mbc.write_ram(CARTRIDGE_RAM_END, 0x20 + bank);
+        }
+        for bank in 0..4u8 {
+            mbc.write(0x4000, bank);
+            assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x10 + bank);
+            assert_eq!(mbc.read_ram(CARTRIDGE_RAM_END), 0x20 + bank);
+        }
+    }
+
+    #[test]
+    fn ram_bank_values_above_three_block_ram_access() {
+        let mut mbc = mbc3(RAM_BANK_SIZE * 4);
+        enable_ram(&mut mbc);
+        mbc.write(0x4000, 0);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x42);
+
+        // Values 0x04..=0x07 are out of range; 0x08..=0x0C select RTC registers.
+        for bank in [0x04, 0x07, 0x08, 0x0C, 0xFF] {
+            mbc.write(0x4000, bank);
+            mbc.write_ram(CARTRIDGE_RAM_START, 0x99);
+            assert_eq!(
+                mbc.read_ram(CARTRIDGE_RAM_START),
+                DISABLED_RAM_VALUE,
+                "bank {bank:#04X}"
+            );
+        }
+
+        mbc.write(0x4000, 0);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x42);
+    }
+
+    #[test]
+    fn ram_access_outside_installed_size_is_ignored() {
+        let mut mbc = mbc3(0x100);
+        enable_ram(&mut mbc);
+
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x5A);
+        mbc.write_ram(CARTRIDGE_RAM_START + 0x100, 0xA5);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x5A);
+        assert_eq!(
+            mbc.read_ram(CARTRIDGE_RAM_START + 0x100),
+            DISABLED_RAM_VALUE
+        );
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_END), DISABLED_RAM_VALUE);
+
+        let mut absent = mbc3(0);
+        enable_ram(&mut absent);
+        absent.write_ram(CARTRIDGE_RAM_START, 0x5A);
+        assert_eq!(absent.read_ram(CARTRIDGE_RAM_START), DISABLED_RAM_VALUE);
+    }
+
+    #[test]
+    fn disabling_ram_preserves_its_content() {
+        let mut mbc = mbc3(RAM_BANK_SIZE);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x42); // ignored while disabled
+        enable_ram(&mut mbc);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x42);
+
+        mbc.write(0x0000, 0x00);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), DISABLED_RAM_VALUE);
+        enable_ram(&mut mbc);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x42);
+    }
+
+    #[test]
+    fn save_data_requires_battery_and_exact_ram_size() {
+        let mut mbc = mbc3(RAM_BANK_SIZE);
+        assert_eq!(mbc.get_save_data(), None);
+        assert!(!mbc.load_save_data(&vec![0; RAM_BANK_SIZE]));
+
+        let mut mbc = battery_mbc3(0);
+        assert!(mbc.has_battery());
+        assert_eq!(mbc.get_save_data(), None);
+        assert!(mbc.load_save_data(&[]));
+
+        let mut mbc = battery_mbc3(4);
+        assert_eq!(mbc.get_save_data(), Some(vec![0; 4]));
+        assert!(!mbc.load_save_data(&[1, 2, 3]));
+        assert!(!mbc.load_save_data(&[1, 2, 3, 4, 5]));
+        assert!(mbc.load_save_data(&[0xAA, 0xBB, 0xCC, 0xDD]));
+
+        enable_ram(&mut mbc);
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| mbc.read_ram(CARTRIDGE_RAM_START + i)),
+            [0xAA, 0xBB, 0xCC, 0xDD]
+        );
+        assert_eq!(mbc.get_save_data(), Some(vec![0xAA, 0xBB, 0xCC, 0xDD]));
     }
 }
