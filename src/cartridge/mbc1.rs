@@ -206,424 +206,287 @@ impl Default for Mbc1 {
 
 #[cfg(test)]
 mod tests {
-    use super::Mbc;
     use super::*;
-    use rand::RngExt;
+    use crate::memory::map::{CARTRIDGE_RAM_END, CARTRIDGE_RAM_START};
 
-    mod roms {
-        use super::*;
-        use crate::memory::map::CARTRIDGE_RAM_END;
+    fn mbc1(ram_size: usize) -> Mbc1 {
+        Mbc1::new(false, ram_size)
+    }
 
-        #[test]
-        fn read_rom_bank_0() {
-            let mut rng = rand::rng();
+    fn battery_mbc1(ram_size: usize) -> Mbc1 {
+        Mbc1::new(true, ram_size)
+    }
 
-            let address: u16 = rng.random_range(FIXED_ROM_BANK_START..=FIXED_ROM_BANK_END);
+    fn assert_fixed_bank(mbc: &Mbc1, bank: usize) {
+        assert_eq!(mbc.read(FIXED_ROM_BANK_START), ROM_BANK_SIZE * bank);
+        assert_eq!(
+            mbc.read(FIXED_ROM_BANK_END),
+            ROM_BANK_SIZE * bank + (FIXED_ROM_BANK_END - FIXED_ROM_BANK_START) as usize
+        );
+    }
 
-            let mbc = Mbc1::default();
+    fn assert_switchable_bank(mbc: &Mbc1, bank: usize) {
+        assert_eq!(
+            mbc.read(SWITCHABLE_ROM_BANK_START),
+            ROM_BANK_SIZE * bank,
+            "start of switchable window"
+        );
+        assert_eq!(
+            mbc.read(SWITCHABLE_ROM_BANK_END),
+            ROM_BANK_SIZE * bank + ROM_BANK_SIZE - 1,
+            "end of switchable window"
+        );
+    }
 
-            assert_eq!(mbc.read(address), address as usize);
+    #[test]
+    fn default_starts_in_rom_mode_with_bank_1_and_no_ram() {
+        let mbc = Mbc1::default();
+
+        assert_fixed_bank(&mbc, 0);
+        assert_switchable_bank(&mbc, 1);
+        assert!(!mbc.has_battery());
+        assert!(!mbc.is_ram_enabled());
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid cartridge address")]
+    fn rejects_out_of_range_rom_address() {
+        Mbc1::default().read(CARTRIDGE_RAM_END + 1);
+    }
+
+    #[test]
+    fn control_registers_span_their_full_windows() {
+        let mut mbc = mbc1(RAM_BANK_SIZE * 4);
+
+        for address in [RAM_ENABLE_START, 0x1000, RAM_ENABLE_END] {
+            mbc.write(address, 0x0A);
+            assert!(mbc.is_ram_enabled(), "enable at {address:#06X}");
+        }
+        for address in [RAM_ENABLE_START, 0x1000, RAM_ENABLE_END] {
+            mbc.write(address, 0x00);
+            assert!(!mbc.is_ram_enabled(), "disable at {address:#06X}");
         }
 
-        #[test]
-        #[should_panic]
-        fn rejects_unsupported_values() {
-            let mut rng = rand::rng();
-            let invalid_address = rng.random_range(CARTRIDGE_RAM_END + 1..=0xFFFF);
-
-            let mbc = Mbc1::default();
-            mbc.read(invalid_address);
+        for address in [0x2000, 0x3000, 0x3FFF] {
+            mbc.write(address, 0x05);
+            assert_switchable_bank(&mbc, 5);
         }
 
-        #[test]
-        fn read_rom_bank_n_zero_maps_to_bank_one() {
-            let mut rng = rand::rng();
-
-            let address: u16 =
-                rng.random_range(SWITCHABLE_ROM_BANK_START..=SWITCHABLE_ROM_BANK_END);
-
-            let mut mbc = Mbc1::default();
-            mbc.write(ROM_BANK_LOW_START, 0);
-
-            let offset = address - SWITCHABLE_ROM_BANK_START;
-            let expected = ROM_BANK_SIZE + offset as usize;
-
-            assert_eq!(mbc.read(address), expected);
+        for address in [BANK_HIGH_START, 0x5000, BANK_HIGH_END] {
+            mbc.write(address, 0x02);
+            assert_switchable_bank(&mbc, 0x40 | 5);
         }
+        assert_fixed_bank(&mbc, 0); // ROM mode keeps fixed bank 0
 
-        #[test]
-        fn read_rom_bank_n_initial_bank() {
-            let mut rng = rand::rng();
-
-            let address: u16 =
-                rng.random_range(SWITCHABLE_ROM_BANK_START..=SWITCHABLE_ROM_BANK_END);
-
-            let mbc = Mbc1::default();
-
-            let offset = address - SWITCHABLE_ROM_BANK_START;
-            let expected = ROM_BANK_SIZE + offset as usize;
-
-            assert_eq!(mbc.read(address), expected);
-        }
-
-        #[test]
-        fn read_rom_bank_n() {
-            let mut rng = rand::rng();
-
-            let address: u16 =
-                rng.random_range(SWITCHABLE_ROM_BANK_START..=SWITCHABLE_ROM_BANK_END);
-            let bank: u8 = rng.random_range(1..=0x1F);
-
-            let mut mbc = Mbc1::default();
-            mbc.write(ROM_BANK_LOW_START, bank);
-
-            let offset = address - SWITCHABLE_ROM_BANK_START;
-            let expected = ROM_BANK_SIZE * bank as usize + offset as usize;
-
-            assert_eq!(mbc.read(address), expected);
-        }
-
-        #[test]
-        fn read_rom_bank_n_with_high_bits() {
-            let mut rng = rand::rng();
-
-            let address: u16 =
-                rng.random_range(SWITCHABLE_ROM_BANK_START..=SWITCHABLE_ROM_BANK_END);
-            let bank_high: u8 = rng.random_range(0..=0x03);
-            let bank_low: u8 = rng.random_range(1..=0x1F);
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(ROM_BANK_LOW_START, bank_low);
-            mbc.write(BANK_HIGH_START, bank_high);
-
-            let offset = address - SWITCHABLE_ROM_BANK_START;
-            let bank = ((bank_high << 5) | bank_low) as usize;
-            let expected = ROM_BANK_SIZE * bank + offset as usize;
-
-            assert_eq!(mbc.read(address), expected);
-        }
-
-        #[test]
-        fn write_rom_bank_low_zero_remaps_to_one_regardless_of_high_bits() {
-            let mut rng = rand::rng();
-
-            let high: u8 = rng.random_range(1..=0x03);
-            let address: u16 =
-                rng.random_range(SWITCHABLE_ROM_BANK_START..=SWITCHABLE_ROM_BANK_END);
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(BANK_HIGH_START, high);
-            mbc.write(ROM_BANK_LOW_START, 0);
-
-            let offset = address - SWITCHABLE_ROM_BANK_START;
-            let bank = ((high as usize) << 5) | 1;
-            let expected = ROM_BANK_SIZE * bank + offset as usize;
-
-            // Writing 0 to the low bits always remaps them to 1, regardless
-            // of the high bits (banks 0x20/0x40/0x60 don't exist on MBC1).
-            assert_eq!(mbc.read(address), expected);
-
-            mbc.write(BANK_HIGH_START, 0);
-
-            let expected = ROM_BANK_SIZE + offset as usize;
-
-            // With the high bits cleared, only the remapped low bits (1) remain.
-            assert_eq!(mbc.read(address), expected);
+        for address in [BANKING_MODE_START, 0x7000, BANKING_MODE_END] {
+            mbc.write(address, 0x01);
+            assert_fixed_bank(&mbc, 2 << 5);
+            mbc.write(address, 0x00);
+            assert_fixed_bank(&mbc, 0);
         }
     }
 
-    mod ram_enable {
-        use super::*;
+    #[test]
+    fn rom_bank_low_masks_five_bits_and_remaps_zero_to_one() {
+        let cases = [
+            (0x00, 1),
+            (0x01, 1),
+            (0x05, 5),
+            (0x1F, 31),
+            (0x20, 1),
+            (0x7F, 31),
+            (0xA0, 1),
+            (0xFF, 31),
+        ];
 
-        #[test]
-        fn ram_is_disabled_initially() {
-            let mbc = Mbc1::default();
-
-            assert!(!mbc.ram_enabled);
-        }
-
-        #[test]
-        fn write_ram_enable() {
-            let mut rng = rand::rng();
-
-            let upper: u8 = rng.random_range(0..=0x0F);
-            let value = (upper << 4) | 0x0A;
-
+        for (value, expected_bank) in cases {
             let mut mbc = Mbc1::default();
-
-            mbc.write(RAM_ENABLE_START, value);
-
-            assert!(mbc.ram_enabled);
-        }
-
-        #[test]
-        fn write_ram_disable() {
-            let mut rng = rand::rng();
-
-            let mut value: u8 = rng.random();
-
-            while value & 0x0F == 0x0A {
-                value = rng.random();
-            }
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(RAM_ENABLE_START, value);
-
-            assert!(!mbc.ram_enabled);
-        }
-
-        #[test]
-        fn write_ram_disable_after_write_ram_enable() {
-            let mut rng = rand::rng();
-
-            let upper: u8 = rng.random_range(0..=0x0F);
-            let enable_value = (upper << 4) | 0x0A;
-
-            let mut disable_value: u8 = rng.random();
-
-            while disable_value & 0x0F == 0x0A {
-                disable_value = rng.random();
-            }
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(RAM_ENABLE_START, enable_value);
-            assert!(mbc.ram_enabled);
-
-            mbc.write(RAM_ENABLE_START, disable_value);
-            assert!(!mbc.ram_enabled);
-        }
-
-        #[test]
-        fn write_ram_enable_with_all_valid_lower_nibble_values() {
-            let mut mbc = Mbc1::default();
-
-            for upper in 0..=0x0F {
-                let value = (upper << 4) | 0x0A;
-
-                mbc.write(RAM_ENABLE_START, value);
-
-                assert!(
-                    mbc.ram_enabled,
-                    "RAM should be enabled with value {value:#04X}"
-                );
-            }
-        }
-
-        #[test]
-        fn write_ram_disable_with_all_invalid_lower_nibble_values() {
-            let mut mbc = Mbc1::default();
-
-            for upper in 0..=0x0F {
-                for lower in 0..=0x0F {
-                    if lower == 0x0A {
-                        continue;
-                    }
-
-                    let value = (upper << 4) | lower;
-
-                    mbc.write(RAM_ENABLE_START, value);
-
-                    assert!(
-                        !mbc.ram_enabled,
-                        "RAM should be disabled with value {value:#04X}"
-                    );
-                }
-            }
+            mbc.write(0x2000, value);
+            assert_switchable_bank(&mbc, expected_bank);
+            assert_fixed_bank(&mbc, 0);
         }
     }
 
-    mod rom_bank {
-        use super::*;
-        mod low {
-            use super::*;
+    #[test]
+    fn bank_high_masks_two_bits_in_rom_mode() {
+        let cases = [(0x00, 0), (0x01, 1), (0x03, 3), (0x04, 0), (0xFF, 3)];
 
-            #[test]
-            fn write_rom_bank_low() {
-                let mut rng = rand::rng();
-
-                let value: u8 = rng.random_range(1..=0x1F);
-
-                let mut mbc = Mbc1::default();
-
-                mbc.write(ROM_BANK_LOW_START, value);
-
-                assert_eq!(mbc.rom_bank_low, value);
-            }
-
-            #[test]
-            fn write_rom_bank_low_only_uses_lower_five_bits() {
-                let mut rng = rand::rng();
-
-                let value: u8 = rng.random();
-
-                let mut mbc = Mbc1::default();
-
-                mbc.write(ROM_BANK_LOW_START, value);
-
-                let expected = value & 0x1F;
-
-                if expected == 0 {
-                    assert_eq!(mbc.rom_bank_low, 1);
-                } else {
-                    assert_eq!(mbc.rom_bank_low, expected);
-                }
-            }
-        }
-
-        mod high {
-            use super::*;
-
-            #[test]
-            fn write_bank_high() {
-                let mut rng = rand::rng();
-
-                let value: u8 = rng.random_range(0..=0x03);
-
-                let mut mbc = Mbc1::default();
-
-                mbc.write(BANK_HIGH_START, value);
-
-                assert_eq!(mbc.bank_high, value);
-            }
-
-            #[test]
-            fn write_bank_high_only_uses_lower_two_bits() {
-                let mut rng = rand::rng();
-
-                let value: u8 = rng.random();
-
-                let mut mbc = Mbc1::default();
-
-                mbc.write(BANK_HIGH_START, value);
-
-                let expected = value & 0x03;
-
-                assert_eq!(mbc.bank_high, expected);
-            }
+        for (value, high) in cases {
+            let mut mbc = Mbc1::default();
+            mbc.write(0x4000, value);
+            assert_switchable_bank(&mbc, (high << 5) | 1);
+            assert_fixed_bank(&mbc, 0);
         }
     }
 
-    mod banking_mode {
-        use super::*;
+    #[test]
+    fn low_bank_zero_with_high_bits_selects_high_bank_plus_one() {
+        let mut mbc = Mbc1::default();
+        mbc.write(0x4000, 0x03);
+        mbc.write(0x2000, 0x00);
+        assert_switchable_bank(&mbc, (3 << 5) | 1);
+        assert_fixed_bank(&mbc, 0);
 
-        #[test]
-        fn banking_mode_is_rom_initially() {
-            let mbc = Mbc1::default();
+        mbc.write(0x4000, 0x00);
+        assert_switchable_bank(&mbc, 1);
+    }
 
-            assert!(matches!(mbc.banking_mode, BankingMode::Rom));
-        }
+    #[test]
+    fn banking_mode_switches_fixed_rom_and_ram_banks() {
+        let mut mbc = mbc1(RAM_BANK_SIZE * 4);
+        mbc.write(0x2000, 0x05);
+        mbc.write(0x4000, 0x02);
+        mbc.write(0x0000, 0x0A);
 
-        #[test]
-        fn write_banking_mode_rom() {
-            let mut rng = rand::rng();
+        // ROM mode: fixed bank 0 and RAM bank 0.
+        mbc.write(0x6000, 0x00);
+        assert_fixed_bank(&mbc, 0);
+        assert_switchable_bank(&mbc, 0x45);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x11);
 
-            let value: u8 = rng.random();
+        // RAM mode: fixed bank 0x40 (high bits << 5) and RAM bank 2.
+        mbc.write(0x6000, 0x01);
+        assert_fixed_bank(&mbc, 2 << 5);
+        assert_switchable_bank(&mbc, 0x45);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x22);
 
-            // Force the lower bit to 0.
-            let value = value & !0x01;
+        mbc.write(0x6000, 0x00);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x11);
+        mbc.write(0x6000, 0x01);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x22);
+    }
 
+    #[test]
+    fn banking_mode_uses_only_bit_zero() {
+        let cases = [
+            (0x00, 0),
+            (0x01, 32),
+            (0x02, 0),
+            (0x03, 32),
+            (0xFE, 0),
+            (0xFF, 32),
+        ];
+
+        for (value, fixed_bank) in cases {
             let mut mbc = Mbc1::default();
-
-            mbc.write(BANKING_MODE_START, value);
-
-            assert!(matches!(mbc.banking_mode, BankingMode::Rom));
-        }
-
-        #[test]
-        fn write_banking_mode_ram() {
-            let mut rng = rand::rng();
-
-            let value: u8 = rng.random();
-
-            // Force the lower bit to 1.
-            let value = value | 0x01;
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(BANKING_MODE_START, value);
-
-            assert!(matches!(mbc.banking_mode, BankingMode::Ram));
-        }
-
-        #[test]
-        fn write_banking_mode_only_uses_lower_bit() {
-            let mut rng = rand::rng();
-
-            let upper_bits: u8 = rng.random_range(0..=0x7F);
-
-            let rom_value = upper_bits << 1;
-            let ram_value = rom_value | 0x01;
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(BANKING_MODE_START, rom_value);
-
-            assert!(matches!(mbc.banking_mode, BankingMode::Rom));
-
-            mbc.write(BANKING_MODE_START, ram_value);
-
-            assert!(matches!(mbc.banking_mode, BankingMode::Ram));
+            mbc.write(0x4000, 0x01);
+            mbc.write(0x6000, value);
+            assert_fixed_bank(&mbc, fixed_bank);
         }
     }
 
-    mod ram_bank {
-        use super::*;
-
-        #[test]
-        fn ram_bank_is_zero_initially() {
-            let mbc = Mbc1::default();
-
-            assert_eq!(mbc.get_ram_bank(), 0);
+    #[test]
+    fn ram_enable_checks_only_lower_nibble() {
+        for value in 0..=u8::MAX {
+            let mut mbc = mbc1(RAM_BANK_SIZE);
+            mbc.write(0x0000, value);
+            let enabled = value & 0x0F == 0x0A;
+            assert_eq!(mbc.is_ram_enabled(), enabled, "value {value:#04X}");
+            assert_eq!(
+                mbc.read_ram(CARTRIDGE_RAM_START),
+                if enabled { 0 } else { 0xFF }
+            );
         }
+    }
 
-        #[test]
-        fn ram_bank_is_zero_in_rom_banking_mode() {
-            let mut rng = rand::rng();
+    #[test]
+    fn ram_banks_have_independent_content_in_ram_mode() {
+        let mut mbc = mbc1(RAM_BANK_SIZE * 4);
+        mbc.write(0x0000, 0x0A);
+        mbc.write(0x6000, 0x01);
 
-            let bank: u8 = rng.random_range(1..=0x03);
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(BANK_HIGH_START, bank);
-
-            assert!(matches!(mbc.banking_mode, BankingMode::Rom));
-            assert_eq!(mbc.get_ram_bank(), 0);
+        for bank in 0..4u8 {
+            mbc.write(0x4000, bank);
+            mbc.write_ram(CARTRIDGE_RAM_START, 0x10 + bank);
+            mbc.write_ram(CARTRIDGE_RAM_END, 0x20 + bank);
         }
-
-        #[test]
-        fn ram_bank_uses_high_bits_in_ram_banking_mode() {
-            let mut rng = rand::rng();
-
-            let bank: u8 = rng.random_range(0..=0x03);
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(BANK_HIGH_START, bank);
-            mbc.write(BANKING_MODE_START, 1);
-
-            assert!(matches!(mbc.banking_mode, BankingMode::Ram));
-            assert_eq!(mbc.get_ram_bank(), bank);
+        for bank in 0..4u8 {
+            mbc.write(0x4000, bank);
+            assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x10 + bank);
+            assert_eq!(mbc.read_ram(CARTRIDGE_RAM_END), 0x20 + bank);
         }
+    }
 
-        #[test]
-        fn ram_bank_only_uses_lower_two_bits() {
-            let mut rng = rand::rng();
+    #[test]
+    fn ram_bank_high_bits_are_masked_to_two_bits() {
+        let mut mbc = mbc1(RAM_BANK_SIZE * 4);
+        mbc.write(0x0000, 0x0A);
+        mbc.write(0x6000, 0x01);
 
-            let upper_bits: u8 = rng.random_range(0..=0x3F);
-            let bank = rng.random_range(0..=0x03);
-
-            let value = (upper_bits << 2) | bank;
-
-            let mut mbc = Mbc1::default();
-
-            mbc.write(BANK_HIGH_START, value);
-            mbc.write(BANKING_MODE_START, 1);
-
-            assert_eq!(mbc.get_ram_bank(), bank);
+        for (high_value, bank) in [
+            (0x00, 0),
+            (0x01, 1),
+            (0x03, 3),
+            (0x04, 0),
+            (0x07, 3),
+            (0xFF, 3),
+        ] {
+            mbc.write(0x4000, high_value);
+            mbc.write_ram(CARTRIDGE_RAM_START, 0x5A + bank as u8);
+            assert_eq!(
+                mbc.read_ram(CARTRIDGE_RAM_START),
+                0x5A + bank as u8,
+                "high {high_value:#04X}"
+            );
+            mbc.write(0x4000, bank as u8);
+            assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x5A + bank as u8);
         }
+    }
+
+    #[test]
+    fn ram_requires_enable_and_wraps_installed_size() {
+        let mut mbc = mbc1(0x100);
+
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x11);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+
+        mbc.write(0x0000, 0x0A);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x11);
+        mbc.write_ram(CARTRIDGE_RAM_START + 0x100, 0x22); // wraps to offset 0
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x22);
+
+        mbc.write(0x0000, 0x00);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+        mbc.write(0x0000, 0x0A);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0x22);
+    }
+
+    #[test]
+    fn absent_ram_always_reads_ff() {
+        let mut mbc = mbc1(0);
+        mbc.write(0x0000, 0x0A);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0x5A);
+
+        assert!(mbc.is_ram_enabled());
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+    }
+
+    #[test]
+    fn save_data_requires_battery_and_exact_ram_size() {
+        let mut mbc = mbc1(RAM_BANK_SIZE);
+        assert!(!mbc.has_battery());
+        assert_eq!(mbc.get_save_data(), None);
+        assert!(!mbc.load_save_data(&vec![0; RAM_BANK_SIZE]));
+
+        let mut mbc = battery_mbc1(0);
+        assert!(mbc.has_battery());
+        assert_eq!(mbc.get_save_data(), None);
+        assert!(mbc.load_save_data(&[])); // empty save matches empty RAM
+
+        let mut mbc = battery_mbc1(4);
+        assert_eq!(mbc.get_save_data(), Some(vec![0; 4]));
+        assert!(!mbc.load_save_data(&[1, 2, 3]));
+        assert!(!mbc.load_save_data(&[1, 2, 3, 4, 5]));
+        assert!(mbc.load_save_data(&[0xAA, 0xBB, 0xCC, 0xDD]));
+
+        mbc.write(0x0000, 0x0A);
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| mbc.read_ram(CARTRIDGE_RAM_START + i)),
+            [0xAA, 0xBB, 0xCC, 0xDD]
+        );
+        assert_eq!(mbc.get_save_data(), Some(vec![0xAA, 0xBB, 0xCC, 0xDD]));
     }
 }
