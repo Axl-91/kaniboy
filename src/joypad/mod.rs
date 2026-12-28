@@ -94,13 +94,19 @@ impl Joypad {
         (previous_state & !current_state) != 0
     }
 
-    /// Updates which button group(s) are selected.
+    /// Updates which button group(s) are selected (bits 4-5).
+    ///
+    /// Returns `true` when the visible P10-P13 state creates a new high-to-low
+    /// transition, which should request a joypad interrupt.
     pub fn write(&mut self, value: u8) -> bool {
         self.select = value & SELECT_MASK;
         self.update_state()
     }
 
-    /// Marks a button as pressed.
+    /// Marks a button as pressed (active-low in the register).
+    ///
+    /// Returns `true` when this press creates a new high-to-low transition on a
+    /// selected input line.
     pub fn press(&mut self, button: Button) -> bool {
         let mask = !(1 << button.bit());
 
