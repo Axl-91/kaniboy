@@ -66,47 +66,55 @@ mod tests {
     const MAX_LENGTH: u16 = 64;
 
     #[test]
-    fn counter_starts_at_max_length() {
+    fn starts_at_max_length() {
         let counter = LengthCounter::new(MAX_LENGTH);
-
         assert_eq!(counter.get_counter(), MAX_LENGTH);
         assert!(!counter.is_zero());
+
+        let default = LengthCounter::default();
+        assert_eq!(default.get_counter(), LENGTH_COUNTER_MAX);
     }
 
     #[test]
     fn load_sets_counter_from_length_value() {
-        let mut counter = LengthCounter::new(MAX_LENGTH);
-        let length = 20;
-
-        counter.load(length);
-
-        assert_eq!(counter.get_counter(), MAX_LENGTH - length);
+        for (max_length, length) in [
+            (MAX_LENGTH, 20),
+            (MAX_LENGTH, 0),
+            (MAX_LENGTH, MAX_LENGTH),
+            (256, 100),
+        ] {
+            let mut counter = LengthCounter::new(max_length);
+            counter.load(length);
+            assert_eq!(counter.get_counter(), max_length - length);
+            assert_eq!(counter.is_zero(), length == max_length);
+        }
     }
 
     #[test]
-    fn tick_decrements_counter() {
+    fn tick_counts_down_and_reports_completion_only_at_zero() {
         let mut counter = LengthCounter::new(MAX_LENGTH);
+        counter.load(MAX_LENGTH - 3); // 3 steps remaining
 
-        counter.tick();
-
-        assert_eq!(counter.get_counter(), MAX_LENGTH - 1);
-    }
-
-    #[test]
-    fn tick_returns_true_when_counter_reaches_zero() {
-        let mut counter = LengthCounter::new(MAX_LENGTH);
-        counter.load(MAX_LENGTH - 1);
-
+        assert_eq!(counter.get_counter(), 3);
+        assert!(!counter.tick());
+        assert!(!counter.tick());
+        assert_eq!(counter.get_counter(), 1);
         assert!(counter.tick());
         assert!(counter.is_zero());
+        assert!(counter.tick()); // stays at zero
+        assert_eq!(counter.get_counter(), 0);
     }
 
     #[test]
-    fn tick_keeps_zero_counter_at_zero() {
+    fn reload_only_resets_a_zero_counter() {
         let mut counter = LengthCounter::new(MAX_LENGTH);
-        counter.load(MAX_LENGTH);
+        counter.load(MAX_LENGTH - 10);
+        counter.set_counter(5);
+        counter.reload();
+        assert_eq!(counter.get_counter(), 5);
 
-        assert!(counter.tick());
-        assert_eq!(counter.get_counter(), 0);
+        counter.set_counter(0);
+        counter.reload();
+        assert_eq!(counter.get_counter(), MAX_LENGTH);
     }
 }

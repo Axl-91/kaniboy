@@ -55,3 +55,93 @@ pub(super) fn tick(
         *initial_output_suppressed = false;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_frequency_combines_eleven_bits_and_masks_high_bits() {
+        for (low, high, expected) in [
+            (0x00, 0x00, 0x000),
+            (0x34, 0xF2, 0x234),
+            (0xFF, 0xFF, FREQUENCY_MAX),
+        ] {
+            assert_eq!(get_frequency(low, high), expected);
+        }
+    }
+
+    #[test]
+    fn frequency_period_shrinks_as_frequency_grows() {
+        assert_eq!(get_frequency_period(FREQUENCY_MAX), 4);
+        assert_eq!(get_frequency_period(0x7FE), 8);
+        assert_eq!(get_frequency_period(0), (FREQUENCY_MAX + 1) * 4);
+    }
+
+    #[test]
+    fn duty_patterns_match_four_duty_cycles() {
+        // 12.5%, 25%, 50%, 75% high at each of the 8 duty positions
+        // (NRx1 bit 7 is duty position 0 in hardware, indexed from LSB here).
+        let expected = [
+            [false, false, false, false, false, false, false, true],
+            [true, false, false, false, false, false, false, true],
+            [true, false, false, false, false, true, true, true],
+            [false, true, true, true, true, true, true, false],
+        ];
+
+        for (duty, pattern) in expected.iter().enumerate() {
+            let register = (duty as u8) << 6;
+            for position in 0..DUTY_STEPS {
+                assert_eq!(
+                    get_duty_output(register, position),
+                    pattern[position as usize],
+                    "duty {duty} position {position}"
+                );
+                // Lower bits of the NRx1 register do not affect the duty pattern.
+                assert_eq!(
+                    get_duty_output(register | 0x3F, position),
+                    pattern[position as usize]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tick_advances_duty_only_after_full_period() {
+        let period = get_frequency_period(0x7FD); // 12 T-cycles
+        let mut timer = period;
+        let mut position = 0;
+        let mut suppressed = true;
+
+        for _ in 0..period - 1 {
+            tick(true, &mut timer, period, &mut position, &mut suppressed);
+            assert_eq!(position, 0);
+            assert!(suppressed);
+        }
+
+        tick(true, &mut timer, period, &mut position, &mut suppressed);
+        assert_eq!(timer, period);
+        assert_eq!(position, 1);
+        assert!(!suppressed);
+
+        // Wraps around after 8 duty steps.
+        timer = 1;
+        position = DUTY_STEPS - 1;
+        tick(true, &mut timer, period, &mut position, &mut suppressed);
+        assert_eq!(position, 0);
+    }
+
+    #[test]
+    fn tick_does_nothing_when_channel_is_inactive() {
+        let period = 16;
+        let mut timer = 4;
+        let mut position = 3;
+        let mut suppressed = true;
+
+        tick(false, &mut timer, period, &mut position, &mut suppressed);
+
+        assert_eq!(timer, 4);
+        assert_eq!(position, 3);
+        assert!(suppressed);
+    }
+}

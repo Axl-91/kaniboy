@@ -56,3 +56,48 @@ impl FrameSequencer {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_starts_at_step_zero_which_skips_next_length_clock() {
+        let sequencer = FrameSequencer::new();
+        assert_eq!(sequencer.get_step(), 0);
+        assert!(sequencer.next_step_skips_length_clock());
+    }
+
+    #[test]
+    fn ticks_advance_one_step_every_8192_cycles_and_wrap() {
+        let mut sequencer = FrameSequencer::new();
+
+        for step in 0..FRAME_SEQUENCER_STEPS {
+            assert_eq!(sequencer.get_step(), step);
+            assert_eq!(
+                sequencer.next_step_skips_length_clock(),
+                !((step + 1) % FRAME_SEQUENCER_STEPS).is_multiple_of(2)
+            );
+            for _ in 1..FRAME_SEQUENCER_PERIOD {
+                assert!(!sequencer.tick());
+            }
+            assert!(sequencer.tick());
+        }
+        assert_eq!(sequencer.get_step(), 0);
+    }
+
+    #[test]
+    fn power_on_resets_step_but_not_cycle_phase() {
+        let mut sequencer = FrameSequencer::new();
+        for _ in 0..FRAME_SEQUENCER_PERIOD - 1 {
+            sequencer.tick();
+        }
+
+        sequencer.power_on();
+        assert_eq!(sequencer.get_step(), POWER_ON_STEP);
+        assert!(!sequencer.next_step_skips_length_clock()); // next step 0 clocks length
+
+        assert!(sequencer.tick());
+        assert_eq!(sequencer.get_step(), 0);
+    }
+}
