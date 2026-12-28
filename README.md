@@ -37,6 +37,22 @@ The emulator advances the hardware over time using the CPU's clock cycles. Each 
 
 Hardware components are responsible for their own internal state and timing, while the emulator coordinates their execution and the communication between them. This approach keeps the different parts of the emulator modular while allowing them to behave as a single system.
 
+## Source layout
+
+The code is organized by hardware component:
+
+- `src/emulator.rs`: top-level facade used by the frontend and test runners.
+- `src/cpu/`: SM83 CPU core, registers, interrupts, and instruction decoding/execution.
+- `src/memory/`: memory map and bus routing between devices.
+- `src/cartridge/`: ROM header parsing and cartridge/MBC implementations (including battery-backed RAM).
+- `src/ppu/`: LCD timing, registers, VRAM/OAM access rules, and pixel pipeline.
+- `src/apu/`: audio channels, frame sequencer, mixer, and sample output.
+- `src/timer/`, `src/joypad/`, `src/serial/`, `src/dma/`, `src/bootrom/`: peripheral/device models.
+- `src/frontend/`: desktop window/input/render loop and audio output.
+- `src/bin/`: ROM test runners (`blargg`, `mooneye`, `microtests`).
+
+For API/module-level details, see the rustdoc comments in `src/` (for example `cargo doc --no-deps --open`).
+
 ## Requirements (Linux)
 
 - glibc 2.35 or newer (depends on the build machine)
