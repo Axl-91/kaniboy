@@ -156,6 +156,7 @@ fn print_report(report: &Report) {
     println!("{SEPARATOR}");
 }
 
+/// CLI entry point for the gbmicrotest runner.
 fn main() -> ExitCode {
     let path = match parse_rom_path() {
         Ok(path) => path,

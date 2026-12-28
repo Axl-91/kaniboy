@@ -157,6 +157,7 @@ fn print_report(report: &Report) {
     println!("{SEPARATOR}");
 }
 
+/// CLI entry point for the Blargg serial test runner.
 fn main() -> io::Result<ExitCode> {
     let path = match parse_rom_path() {
         Ok(path) => path,
