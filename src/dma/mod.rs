@@ -138,7 +138,7 @@ impl Dma {
     /// alongside [`Dma::tick`].
     pub(crate) fn consume_cycle(&mut self) {
         if self.is_starting() {
-            self.start_delay -= 1
+            self.start_delay = self.start_delay.saturating_sub(1);
         }
         if self.is_transferring() {
             self.transfer_delay -= 1;
@@ -155,8 +155,8 @@ impl Dma {
     ///    `restart_delay` has already reached 0, it is applied
     ///    immediately (restarting the transfer), and nothing else is
     ///    processed this cycle.
-    /// 2. If in `Starting` and `start_delay` has reached 0, transitions
-    ///    to `Transferring { index: 0 }`.
+    /// 2. If in `Starting` with no pending restart and `start_delay` has
+    ///    reached 0, transitions to `Transferring { index: 0 }`.
     /// 3. If `Transferring` and a byte should be transferred this cycle
     ///    ([`Dma::can_transfer_byte`]), advances to the next index, or
     ///    returns to `Inactive` if the last byte (`LAST_INDEX`) has
@@ -169,7 +169,9 @@ impl Dma {
             return;
         }
         match self.state {
-            DmaState::Starting => {
+            // A restart requested during startup replaces the pending
+            // transfer entirely: do not start copying the old source.
+            DmaState::Starting if self.pending_source.is_none() => {
                 if self.start_delay == 0 {
                     self.state = DmaState::Transferring { index: 0 };
                     self.transfer_delay = TRANSFER_DELAY;

@@ -1,233 +1,210 @@
 use super::*;
 
-use rand::RngExt;
+/// Drives one T-cycle in bus order: consume delay counters, report the source
+/// address if a byte is due, then advance the state machine.
+fn cycle(dma: &mut Dma) -> Option<u16> {
+    dma.consume_cycle();
+    let transfer = dma.can_transfer_byte().then(|| dma.source_address());
+    dma.tick();
+    transfer
+}
 
-fn start_dma(dma: &mut Dma, source: u8) {
-    dma.start(source);
-
-    for _ in 0..START_DELAY {
-        dma.consume_cycle();
-        dma.tick();
+fn step_n(dma: &mut Dma, cycles: u32) {
+    for _ in 0..cycles {
+        let _ = cycle(dma);
     }
 }
 
-fn tick_dma(dma: &mut Dma) {
-    dma.consume_cycle();
-    dma.tick();
+/// Runs an already-started DMA until it becomes inactive, returning the number
+/// of T-cycles elapsed and the source address of every byte transferred.
+fn finish_transfer(dma: &mut Dma) -> (u32, Vec<u16>) {
+    let mut cycles = 0;
+    let mut addresses = Vec::new();
+
+    loop {
+        assert!(cycles < 1000, "DMA did not finish");
+        cycles += 1;
+        if let Some(address) = cycle(dma) {
+            addresses.push(address);
+        }
+        if !addresses.is_empty() && !dma.is_transferring() {
+            return (cycles, addresses);
+        }
+    }
 }
 
+fn run_transfer(dma: &mut Dma, source: u8) -> (u32, Vec<u16>) {
+    dma.start(source);
+    finish_transfer(dma)
+}
+
+fn expected_addresses(source: u8) -> Vec<u16> {
+    let base = (source as u16) << 8;
+    (0..=LAST_INDEX as u16).map(|index| base + index).collect()
+}
+
+const FULL_TRANSFER_CYCLES: u32 = (LAST_INDEX as u32 + 1) * TRANSFER_DELAY as u32;
+
 #[test]
-fn dma_starts_inactive() {
+fn starts_inactive() {
     let dma = Dma::new();
+    let default = Dma::default();
 
-    assert!(!dma.is_transferring());
+    for dma in [dma, default] {
+        assert!(!dma.is_transferring());
+        assert!(!dma.can_transfer_byte());
+        assert_eq!(dma.source_address(), 0);
+        assert_eq!(dma.get_index(), 0);
+    }
 }
 
 #[test]
-fn dma_start_sets_source_and_initial_state() {
-    let mut rng = rand::rng();
-    let source = rng.random();
-
+fn startup_delay_prevents_transfer_for_eight_cycles() {
     let mut dma = Dma::new();
-
-    dma.start(source);
-
-    assert!(!dma.is_transferring());
-    assert_eq!(dma.get_index(), 0);
-}
-
-#[test]
-fn dma_starts_transferring_after_start_delay() {
-    let mut rng = rand::rng();
-    let source = rng.random();
-
-    let mut dma = Dma::new();
-
-    dma.start(source);
+    dma.start(0x80);
 
     for _ in 0..START_DELAY - 1 {
-        dma.consume_cycle();
-        dma.tick();
-
+        assert_eq!(cycle(&mut dma), None);
         assert!(!dma.is_transferring());
     }
 
-    dma.consume_cycle();
-    dma.tick();
-
+    // On the 8th cycle the transfer begins, but the first byte is still
+    // TRANSFER_DELAY cycles away.
+    assert_eq!(cycle(&mut dma), None);
     assert!(dma.is_transferring());
-    assert_eq!(dma.source_address(), (source as u16) << 8);
     assert_eq!(dma.get_index(), 0);
+    assert_eq!(dma.source_address(), 0x8000);
+    assert!(!dma.can_transfer_byte());
 }
 
 #[test]
-fn dma_is_not_ready_before_four_t_cycles() {
-    let mut dma = Dma::new();
+fn transfers_contiguous_source_page_in_648_t_cycles() {
+    for source in [0x00_u8, 0x3F, 0x80, 0xC0, 0xFF] {
+        let mut dma = Dma::new();
+        let (cycles, addresses) = run_transfer(&mut dma, source);
 
-    start_dma(&mut dma, 0);
-
-    for _ in 0..TRANSFER_DELAY - 1 {
-        tick_dma(&mut dma);
-
+        assert_eq!(
+            addresses,
+            expected_addresses(source),
+            "source {source:#04X}"
+        );
+        assert_eq!(
+            cycles,
+            START_DELAY as u32 + FULL_TRANSFER_CYCLES,
+            "source {source:#04X}"
+        );
+        assert!(!dma.is_transferring());
         assert!(!dma.can_transfer_byte());
+        assert_eq!(dma.source_address(), 0);
     }
 }
 
 #[test]
-fn dma_is_ready_after_four_t_cycles() {
+fn four_t_cycles_between_consecutive_bytes() {
     let mut dma = Dma::new();
+    dma.start(0x42);
 
-    start_dma(&mut dma, 0);
-
-    for _ in 0..TRANSFER_DELAY {
-        dma.consume_cycle();
-    }
-
-    assert!(dma.can_transfer_byte());
-}
-
-#[test]
-fn dma_tick_advances_to_next_byte() {
-    let mut dma = Dma::new();
-
-    start_dma(&mut dma, 0);
-
-    for _ in 0..TRANSFER_DELAY {
-        dma.consume_cycle();
-    }
-
-    assert!(dma.can_transfer_byte());
-
-    dma.tick();
-
-    assert!(dma.is_transferring());
+    step_n(&mut dma, START_DELAY as u32 + TRANSFER_DELAY as u32 - 1);
+    assert_eq!(cycle(&mut dma), Some(0x4200));
     assert_eq!(dma.get_index(), 1);
-    assert!(!dma.can_transfer_byte());
-}
 
-#[test]
-fn dma_reaches_next_transfer_after_four_more_t_cycles() {
-    let mut dma = Dma::new();
-
-    start_dma(&mut dma, 0);
-
-    for _ in 0..TRANSFER_DELAY {
-        dma.consume_cycle();
-    }
-
-    dma.tick();
-
-    for _ in 0..TRANSFER_DELAY {
-        dma.consume_cycle();
-    }
-
-    assert!(dma.can_transfer_byte());
-    assert_eq!(dma.get_index(), 1);
-}
-
-#[test]
-fn dma_finishes_after_last_byte() {
-    let mut dma = Dma::new();
-
-    start_dma(&mut dma, 0);
-
-    for _ in 0..=LAST_INDEX {
-        for _ in 0..TRANSFER_DELAY {
-            dma.consume_cycle();
+    for index in 1..=3_u16 {
+        for _ in 0..TRANSFER_DELAY - 1 {
+            assert_eq!(cycle(&mut dma), None);
         }
-
-        assert!(dma.can_transfer_byte());
-
-        dma.tick();
+        assert!(!dma.can_transfer_byte());
+        assert_eq!(dma.source_address(), 0x4200 + index);
+        assert_eq!(cycle(&mut dma), Some(0x4200 + index));
+        assert_eq!(dma.get_index(), index as u8 + 1);
     }
-
-    assert!(!dma.is_transferring());
 }
 
 #[test]
-fn dma_advances_index_for_each_transfer() {
-    let mut dma = Dma::new();
+fn restart_during_startup_copies_all_bytes_from_new_source() {
+    for (first, second) in [(0x10_u8, 0x90_u8), (0xFF, 0x00)] {
+        let mut dma = Dma::new();
+        dma.start(first);
+        step_n(&mut dma, START_DELAY as u32 / 2);
 
-    start_dma(&mut dma, 0);
-
-    for expected_index in 0..LAST_INDEX {
-        for _ in 0..TRANSFER_DELAY {
-            dma.consume_cycle();
+        dma.start(second);
+        // No byte from the first source may be copied while the restart is pending.
+        for _ in 0..RESTART_DELAY - 1 {
+            assert_eq!(cycle(&mut dma), None);
         }
+        assert_eq!(cycle(&mut dma), None);
+        assert_eq!(dma.source_address(), (second as u16) << 8);
+        assert_eq!(dma.get_index(), 0);
+        assert!(!dma.can_transfer_byte());
 
-        assert_eq!(dma.get_index(), expected_index);
-        assert!(dma.can_transfer_byte());
-
-        dma.tick();
+        let (cycles, addresses) = finish_transfer(&mut dma);
+        assert_eq!(
+            addresses,
+            expected_addresses(second),
+            "second {second:#04X}"
+        );
+        assert_eq!(cycles, FULL_TRANSFER_CYCLES);
     }
-
-    for _ in 0..TRANSFER_DELAY {
-        dma.consume_cycle();
-    }
-
-    assert_eq!(dma.get_index(), LAST_INDEX);
-    assert!(dma.can_transfer_byte());
 }
 
 #[test]
-fn dma_restart_during_starting_waits_for_restart_delay() {
-    let mut rng = rand::rng();
+fn restart_during_transfer_continues_old_source_then_copies_new_source() {
+    for (first, second) in [(0x10_u8, 0x90_u8), (0xFF, 0x00)] {
+        let mut dma = Dma::new();
+        dma.start(first);
+        step_n(&mut dma, START_DELAY as u32 + 2 * TRANSFER_DELAY as u32);
+        let base = (first as u16) << 8;
+        assert_eq!(dma.source_address(), base + 2);
 
-    let first_source: u8 = rng.random();
-    let second_source: u8 = rng.random();
+        dma.start(second);
+        let mut old_addresses = Vec::new();
+        for _ in 0..RESTART_DELAY {
+            old_addresses.extend(cycle(&mut dma));
+        }
+        assert!(!old_addresses.is_empty());
+        assert!(
+            old_addresses
+                .iter()
+                .all(|address| (*address >> 8) == first as u16)
+        );
+        assert_eq!(dma.source_address(), (second as u16) << 8);
+        assert_eq!(dma.get_index(), 0);
+        assert!(!dma.can_transfer_byte());
 
-    let mut dma = Dma::new();
-
-    dma.start(first_source);
-
-    for _ in 0..START_DELAY / 2 {
-        tick_dma(&mut dma);
+        let (cycles, addresses) = finish_transfer(&mut dma);
+        assert_eq!(
+            addresses,
+            expected_addresses(second),
+            "second {second:#04X}"
+        );
+        assert_eq!(cycles, FULL_TRANSFER_CYCLES);
     }
-
-    dma.start(second_source);
-
-    for _ in 0..RESTART_DELAY - 1 {
-        tick_dma(&mut dma);
-    }
-
-    assert_eq!(dma.pending_source, Some((second_source as u16) << 8));
-
-    tick_dma(&mut dma);
-
-    assert_eq!(dma.source_address(), (second_source as u16) << 8);
-    assert_eq!(dma.get_index(), 0);
-    assert!(!dma.can_transfer_byte());
 }
 
 #[test]
-fn dma_restart_during_transfer_waits_for_restart_delay() {
-    let mut rng = rand::rng();
-
-    let first_source: u8 = rng.random();
-    let second_source: u8 = rng.random();
-
+fn latest_restart_overwrites_earlier_pending_source() {
     let mut dma = Dma::new();
+    dma.start(0x10);
+    step_n(&mut dma, START_DELAY as u32 + 2 * TRANSFER_DELAY as u32);
 
-    dma.start(first_source);
+    dma.start(0x20);
+    step_n(&mut dma, RESTART_DELAY as u32 / 2);
+    dma.start(0x30);
+    step_n(&mut dma, RESTART_DELAY as u32);
 
-    for _ in 0..START_DELAY {
-        tick_dma(&mut dma);
-    }
-
-    assert!(dma.is_transferring());
-
-    dma.start(second_source);
-
-    for _ in 0..RESTART_DELAY - 1 {
-        tick_dma(&mut dma);
-
-        assert!(dma.is_transferring());
-        assert_eq!(dma.source_address() >> 8, first_source as u16);
-    }
-
-    tick_dma(&mut dma);
-
-    assert_eq!(dma.source_address(), (second_source as u16) << 8);
+    assert_eq!(dma.source_address(), 0x3000);
     assert_eq!(dma.get_index(), 0);
-    assert!(!dma.can_transfer_byte());
+
+    let (cycles, addresses) = finish_transfer(&mut dma);
+    assert_eq!(addresses, expected_addresses(0x30));
+    assert_eq!(cycles, FULL_TRANSFER_CYCLES);
+}
+
+#[test]
+fn can_start_again_after_completion() {
+    let mut dma = Dma::new();
+    run_transfer(&mut dma, 0x10);
+
+    let (cycles, addresses) = run_transfer(&mut dma, 0x80);
+    assert_eq!(cycles, START_DELAY as u32 + FULL_TRANSFER_CYCLES);
+    assert_eq!(addresses, expected_addresses(0x80));
 }
