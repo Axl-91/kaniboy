@@ -156,196 +156,147 @@ impl Default for Mbc2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::map::{CARTRIDGE_RAM_END, CARTRIDGE_RAM_START};
 
-    const FIXED_BANK_FIRST_ADDRESS: u16 = 0x0000;
-    const FIXED_BANK_LAST_ADDRESS: u16 = 0x3FFF;
+    fn assert_fixed_bank(mbc: &Mbc2) {
+        assert_eq!(mbc.read(FIXED_ROM_BANK_START), 0);
+        assert_eq!(mbc.read(FIXED_ROM_BANK_END), FIXED_ROM_BANK_END as usize);
+    }
 
-    const SWITCHABLE_BANK_FIRST_ADDRESS: u16 = 0x4000;
-
-    const RAM_FIRST_ADDRESS: u16 = 0xA000;
-    const RAM_ALIASED_ADDRESS: u16 = 0xA200;
-
-    const RAM_ENABLE_ADDRESS: u16 = 0x0000;
-    const ROM_BANK_SELECT_ADDRESS: u16 = 0x0100;
-
-    const RAM_ENABLE_VALUE: u8 = 0x0A;
-    const RAM_DISABLE_VALUE: u8 = 0x00;
-
-    const FIRST_SWITCHABLE_BANK: u8 = 1;
-    const SECOND_SWITCHABLE_BANK: u8 = 2;
-    const THIRD_SWITCHABLE_BANK: u8 = 3;
+    fn assert_switchable_bank(mbc: &Mbc2, bank: usize) {
+        assert_eq!(mbc.read(SWITCHABLE_ROM_BANK_START), ROM_BANK_SIZE * bank);
+        assert_eq!(
+            mbc.read(SWITCHABLE_ROM_BANK_END),
+            ROM_BANK_SIZE * bank + ROM_BANK_SIZE - 1
+        );
+    }
 
     #[test]
-    fn fixed_rom_bank_maps_addresses_directly() {
+    fn default_starts_with_bank_1_and_disabled_ram() {
         let mbc = Mbc2::default();
 
-        assert_eq!(mbc.read(FIXED_BANK_FIRST_ADDRESS), 0);
-        assert_eq!(
-            mbc.read(FIXED_BANK_LAST_ADDRESS),
-            FIXED_BANK_LAST_ADDRESS as usize
-        );
-    }
-
-    #[test]
-    fn switchable_rom_bank_defaults_to_bank_one() {
-        let mbc = Mbc2::default();
-
-        assert_eq!(
-            mbc.read(SWITCHABLE_BANK_FIRST_ADDRESS),
-            ROM_BANK_SIZE * FIRST_SWITCHABLE_BANK as usize
-        );
-    }
-
-    #[test]
-    fn writing_rom_bank_selects_the_requested_bank() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(ROM_BANK_SELECT_ADDRESS, THIRD_SWITCHABLE_BANK);
-
-        assert_eq!(
-            mbc.read(SWITCHABLE_BANK_FIRST_ADDRESS),
-            ROM_BANK_SIZE * THIRD_SWITCHABLE_BANK as usize
-        );
-    }
-
-    #[test]
-    fn selecting_rom_bank_zero_selects_bank_one() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(ROM_BANK_SELECT_ADDRESS, 0);
-
-        assert_eq!(
-            mbc.read(SWITCHABLE_BANK_FIRST_ADDRESS),
-            ROM_BANK_SIZE * FIRST_SWITCHABLE_BANK as usize
-        );
-    }
-
-    #[test]
-    fn rom_bank_selection_uses_only_the_lower_four_bits() {
-        let mut mbc = Mbc2::default();
-        let value_with_upper_bits = 0xF0 | SECOND_SWITCHABLE_BANK;
-
-        mbc.write(ROM_BANK_SELECT_ADDRESS, value_with_upper_bits);
-
-        assert_eq!(
-            mbc.read(SWITCHABLE_BANK_FIRST_ADDRESS),
-            ROM_BANK_SIZE * SECOND_SWITCHABLE_BANK as usize
-        );
-    }
-
-    #[test]
-    fn ram_is_disabled_by_default() {
-        let mbc = Mbc2::default();
-
+        assert_fixed_bank(&mbc);
+        assert_switchable_bank(&mbc, 1);
+        assert!(!mbc.has_battery());
         assert!(!mbc.is_ram_enabled());
-        assert_eq!(mbc.read_ram(RAM_FIRST_ADDRESS), 0xFF);
-    }
-
-    #[test]
-    fn writing_ram_enable_value_enables_ram() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-
-        assert!(mbc.is_ram_enabled());
-    }
-
-    #[test]
-    fn writing_ram_disable_value_disables_ram() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_DISABLE_VALUE);
-
-        assert!(!mbc.is_ram_enabled());
-        assert_eq!(mbc.read_ram(RAM_FIRST_ADDRESS), 0xFF);
-    }
-
-    #[test]
-    fn ram_writes_are_ignored_when_ram_is_disabled() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write_ram(RAM_FIRST_ADDRESS, 0x05);
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-
-        assert_eq!(mbc.read_ram(RAM_FIRST_ADDRESS), 0xF0);
-    }
-
-    #[test]
-    fn ram_stores_only_the_lower_four_bits() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-        mbc.write_ram(RAM_FIRST_ADDRESS, 0xAB);
-
-        assert_eq!(mbc.read_ram(RAM_FIRST_ADDRESS), 0xFB);
-    }
-
-    #[test]
-    fn ram_reads_set_the_upper_four_bits() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-        mbc.write_ram(RAM_FIRST_ADDRESS, 0x05);
-
-        assert_eq!(mbc.read_ram(RAM_FIRST_ADDRESS), 0xF5);
-    }
-
-    #[test]
-    fn ram_addresses_mirror_every_512_bytes() {
-        let mut mbc = Mbc2::default();
-
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-        mbc.write_ram(RAM_FIRST_ADDRESS, 0x07);
-
-        assert_eq!(mbc.read_ram(RAM_ALIASED_ADDRESS), 0xF7);
-    }
-
-    #[test]
-    fn ram_enable_and_rom_bank_selection_use_address_bit_eight() {
-        let mut mbc = Mbc2::default();
-
-        // A8 = 0: enables RAM.
-        mbc.write(RAM_ENABLE_ADDRESS, RAM_ENABLE_VALUE);
-        assert!(mbc.is_ram_enabled());
-
-        // A8 = 1: selects a ROM bank without disabling RAM.
-        mbc.write(ROM_BANK_SELECT_ADDRESS, THIRD_SWITCHABLE_BANK);
-
-        assert!(mbc.is_ram_enabled());
-        assert_eq!(
-            mbc.read(SWITCHABLE_BANK_FIRST_ADDRESS),
-            ROM_BANK_SIZE * THIRD_SWITCHABLE_BANK as usize
-        );
-    }
-
-    #[test]
-    fn addresses_with_a8_clear_enable_ram() {
-        let mut mbc = Mbc2::default();
-        let ram_control_address: u16 = 0x0200;
-
-        mbc.write(ram_control_address, RAM_ENABLE_VALUE);
-
-        assert!(mbc.is_ram_enabled());
-    }
-
-    #[test]
-    fn ram_banks_are_not_switchable() {
-        let mbc = Mbc2::default();
-
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
         assert_eq!(mbc.get_ram_bank(), 0);
     }
 
     #[test]
-    fn default_creates_the_initial_mbc2_state() {
-        let mbc = Mbc2::default();
+    #[should_panic(expected = "Invalid cartridge address")]
+    fn rejects_out_of_range_rom_address() {
+        Mbc2::default().read(CARTRIDGE_RAM_END + 1);
+    }
 
-        assert!(!mbc.is_ram_enabled());
-        assert_eq!(
-            mbc.read(SWITCHABLE_BANK_FIRST_ADDRESS),
-            ROM_BANK_SIZE * FIRST_SWITCHABLE_BANK as usize
-        );
-        assert_eq!(mbc.read_ram(RAM_FIRST_ADDRESS), 0xFF);
+    #[test]
+    fn control_writes_are_decoded_by_address_bit_8() {
+        let mut mbc = Mbc2::default();
+
+        // A8 = 0 enables/disables RAM regardless of the other address bits.
+        for address in [0x0000, 0x00FF, 0x0200, 0x3EFF] {
+            mbc.write(address, 0x5A);
+            assert!(mbc.is_ram_enabled(), "enable at {address:#06X}");
+            mbc.write(address, 0x00);
+            assert!(!mbc.is_ram_enabled(), "disable at {address:#06X}");
+        }
+
+        // A8 = 1 selects the ROM bank regardless of the other address bits.
+        for address in [0x0100, 0x01FF, 0x0300, 0x3FFF] {
+            mbc.write(address, 0x07);
+            assert_switchable_bank(&mbc, 7);
+            assert_fixed_bank(&mbc);
+            assert!(
+                !mbc.is_ram_enabled(),
+                "bank write must not affect RAM enable"
+            );
+        }
+
+        // Writes in the switchable window are ignored by the controller.
+        mbc.write(0x0000, 0x0A);
+        mbc.write(SWITCHABLE_ROM_BANK_START, 0x0F);
+        mbc.write(SWITCHABLE_ROM_BANK_END, 0x00);
+        assert_switchable_bank(&mbc, 7);
+        assert!(mbc.is_ram_enabled());
+    }
+
+    #[test]
+    fn rom_bank_uses_lower_four_bits_and_remaps_zero_to_one() {
+        for value in 0..=u8::MAX {
+            let mut mbc = Mbc2::default();
+            mbc.write(0x0100, value);
+            let expected = match value & 0x0F {
+                0 => 1,
+                bank => bank,
+            };
+            assert_switchable_bank(&mbc, expected as usize);
+            assert_fixed_bank(&mbc);
+        }
+    }
+
+    #[test]
+    fn ram_enable_checks_only_lower_nibble() {
+        for value in 0..=u8::MAX {
+            let mut mbc = Mbc2::default();
+            mbc.write(0x0000, value);
+            let enabled = value & 0x0F == 0x0A;
+            assert_eq!(mbc.is_ram_enabled(), enabled, "value {value:#04X}");
+            assert_eq!(
+                mbc.read_ram(CARTRIDGE_RAM_START),
+                if enabled { 0xF0 } else { 0xFF }
+            );
+        }
+    }
+
+    #[test]
+    fn ram_stores_low_nibble_and_mirrors_every_512_bytes() {
+        let mut mbc = Mbc2::default();
+
+        mbc.write_ram(CARTRIDGE_RAM_START, 0xAB); // ignored while disabled
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+
+        mbc.write(0x0000, 0x0A);
+        mbc.write_ram(CARTRIDGE_RAM_START, 0xAB);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFB);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START + 0x1FF), 0xF0);
+
+        // Aliases every 0x200 bytes across the 8 KiB RAM window.
+        for offset in [0x200, 0x400, 0x1E00] {
+            assert_eq!(
+                mbc.read_ram(CARTRIDGE_RAM_START + offset),
+                0xFB,
+                "alias {offset:#06X}"
+            );
+        }
+        mbc.write_ram(CARTRIDGE_RAM_START + 0x200, 0x04);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xF4);
+
+        mbc.write(0x0000, 0x00);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFF);
+        mbc.write(0x0000, 0x0A);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xF4);
+    }
+
+    #[test]
+    fn save_data_requires_battery_and_exact_512_bytes() {
+        let mut mbc = Mbc2::default();
+        assert_eq!(mbc.get_save_data(), None);
+        assert!(!mbc.load_save_data(&[0; RAM_SIZE]));
+
+        let mut mbc = Mbc2::new(true);
+        assert!(mbc.has_battery());
+        assert_eq!(mbc.get_save_data(), Some(vec![0; RAM_SIZE]));
+        assert!(!mbc.load_save_data(&[0; RAM_SIZE - 1]));
+        assert!(!mbc.load_save_data(&[0; RAM_SIZE + 1]));
+
+        let mut data = vec![0; RAM_SIZE];
+        data[0] = 0x0A;
+        data[RAM_SIZE - 1] = 0x0F;
+        assert!(mbc.load_save_data(&data));
+        assert_eq!(mbc.get_save_data(), Some(data));
+
+        mbc.write(0x0000, 0x0A);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START), 0xFA);
+        assert_eq!(mbc.read_ram(CARTRIDGE_RAM_START + 0x1FF), 0xFF);
     }
 }
