@@ -333,204 +333,309 @@ mod tests {
 
     use super::*;
 
-    const NR34_FREQUENCY_MASK: u8 = 0b0000_0111;
+    const DAC_ENABLED: u8 = NR30_DAC_MASK;
+    const MAX_FREQUENCY: u16 = 0x07FF;
 
-    #[test]
-    fn registers_can_be_written_and_read() {
+    fn wave_pattern() -> [u8; WAVE_RAM_SIZE] {
+        core::array::from_fn(|i| ((i as u8) << 4) | (0x0F - i as u8))
+    }
+
+    fn load_wave_ram(channel: &mut Channel3, wave: [u8; WAVE_RAM_SIZE]) {
+        for (offset, byte) in wave.into_iter().enumerate() {
+            channel.write(WAVE_RAM_START + offset as u16, byte);
+        }
+    }
+
+    fn triggered(frequency: u16) -> Channel3 {
         let mut channel = Channel3::new();
-
-        const DAC_ENABLED: u8 = NR30_DAC_MASK;
-        const OUTPUT_LEVEL: u8 = 0b0110_0000;
-        const FREQUENCY_LOW: u8 = 0x34;
-        const FREQUENCY_HIGH: u8 = 0x05;
-
         channel.write(NR30_ADDRESS, DAC_ENABLED);
-        channel.write(NR31_ADDRESS, 0x20);
-        channel.write(NR32_ADDRESS, OUTPUT_LEVEL);
-        channel.write(NR33_ADDRESS, FREQUENCY_LOW);
-        channel.write(NR34_ADDRESS, FREQUENCY_HIGH);
+        channel.write(NR33_ADDRESS, frequency as u8);
+        channel.write(
+            NR34_ADDRESS,
+            NR34_TRIGGER_MASK | ((frequency >> 8) as u8 & 0b0000_0111),
+        );
+        channel
+    }
 
-        assert_eq!(channel.read(NR30_ADDRESS) & NR30_DAC_MASK, DAC_ENABLED);
-        assert_eq!(
-            channel.read(NR32_ADDRESS) & NR32_OUTPUT_LEVEL_MASK,
-            OUTPUT_LEVEL
-        );
-        assert_eq!(channel.read(NR33_ADDRESS), NR33_READ_VALUE);
-        assert_eq!(
-            channel.read(NR34_ADDRESS),
-            (FREQUENCY_HIGH & !NR34_TRIGGER_MASK) | NR34_READ_MASK
-        );
+    fn read_wave_ram(channel: &Channel3) -> [u8; WAVE_RAM_SIZE] {
+        core::array::from_fn(|i| channel.read(WAVE_RAM_START + i as u16))
     }
 
     #[test]
-    fn dac_disabled_deactivates_channel() {
+    fn register_reads_apply_masks_and_unknown_address_reads_ff() {
         let mut channel = Channel3::new();
+        channel.write(NR30_ADDRESS, 0x00);
+        channel.write(NR31_ADDRESS, 0x20);
+        channel.write(NR32_ADDRESS, 0b0100_0000); // output level 2
+        channel.write(NR33_ADDRESS, 0x34);
+        channel.write(NR34_ADDRESS, 0x03);
 
-        channel.write(NR30_ADDRESS, NR30_DAC_MASK);
+        assert_eq!(channel.read(NR30_ADDRESS), 0x7F);
+        assert_eq!(channel.read(NR31_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR32_ADDRESS), 0xDF);
+        assert_eq!(channel.read(NR33_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR34_ADDRESS), 0xBF);
+        assert_eq!(channel.read(0xFF20), 0xFF);
+    }
+
+    #[test]
+    fn trigger_requires_dac_and_disabling_dac_stops_output() {
+        let mut channel = Channel3::new();
+        assert!(!channel.is_active());
+        assert_eq!(channel.get_output(), 0);
+
         channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
+        assert!(!channel.is_active());
 
+        channel.write(NR30_ADDRESS, DAC_ENABLED);
+        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
         assert!(channel.is_active());
 
         channel.write(NR30_ADDRESS, 0);
-
         assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn trigger_activates_channel_when_dac_is_enabled() {
-        let mut channel = Channel3::new();
-
-        channel.write(NR30_ADDRESS, NR30_DAC_MASK);
-        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
-
-        assert!(channel.is_active());
-    }
-
-    #[test]
-    fn trigger_does_not_activate_channel_when_dac_is_disabled() {
-        let mut channel = Channel3::new();
-
-        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn wave_ram_can_be_written_and_read() {
-        let mut channel = Channel3::new();
-
-        const FIRST_WAVE_BYTE: u8 = 0x12;
-        const LAST_WAVE_BYTE: u8 = 0xAB;
-
-        channel.write(WAVE_RAM_START, FIRST_WAVE_BYTE);
-        channel.write(WAVE_RAM_END, LAST_WAVE_BYTE);
-
-        assert_eq!(channel.read(WAVE_RAM_START), FIRST_WAVE_BYTE);
-        assert_eq!(channel.read(WAVE_RAM_END), LAST_WAVE_BYTE);
-    }
-
-    #[test]
-    fn trigger_resets_wave_position() {
-        let mut channel = Channel3::new();
-
-        channel.wave_position = 17;
-
-        channel.write(NR30_ADDRESS, NR30_DAC_MASK);
-        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
-
-        assert_eq!(channel.wave_position, 0);
-    }
-
-    #[test]
-    fn output_level_reduces_sample_amplitude() {
-        let mut channel = Channel3::new();
-
-        channel.write(NR30_ADDRESS, NR30_DAC_MASK);
-        channel.write(WAVE_RAM_START, 0xC0);
-        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
-
-        channel.write(
-            NR32_ADDRESS,
-            NR32_OUTPUT_LEVEL_FULL << NR32_OUTPUT_LEVEL_SHIFT,
-        );
-        assert_eq!(channel.get_output(), 0x0C);
-
-        channel.write(
-            NR32_ADDRESS,
-            NR32_OUTPUT_LEVEL_HALF << NR32_OUTPUT_LEVEL_SHIFT,
-        );
-        assert_eq!(channel.get_output(), 0x06);
-
-        channel.write(
-            NR32_ADDRESS,
-            NR32_OUTPUT_LEVEL_QUARTER << NR32_OUTPUT_LEVEL_SHIFT,
-        );
-        assert_eq!(channel.get_output(), 0x03);
-
-        channel.write(
-            NR32_ADDRESS,
-            NR32_OUTPUT_LEVEL_MUTE << NR32_OUTPUT_LEVEL_SHIFT,
-        );
         assert_eq!(channel.get_output(), 0);
     }
 
     #[test]
-    fn tick_does_not_advance_when_channel_is_inactive() {
+    fn wave_ram_is_directly_accessible_while_inactive() {
+        let wave = wave_pattern();
         let mut channel = Channel3::new();
-        let initial_timer = channel.frequency_timer;
 
+        load_wave_ram(&mut channel, wave);
+        assert_eq!(read_wave_ram(&channel), wave);
+    }
+
+    #[test]
+    fn active_wave_ram_access_is_windowed_and_mirrored() {
+        let wave = wave_pattern();
+        let mut channel = Channel3::new();
+        load_wave_ram(&mut channel, wave);
+
+        // Frequency 0x700 -> period 512, plus 6-cycle trigger delay.
+        channel.write(NR30_ADDRESS, DAC_ENABLED);
+        channel.write(NR33_ADDRESS, 0x00);
+        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+        assert_eq!(channel.read(WAVE_RAM_START), 0xFF); // blocked right after trigger
+
+        for _ in 0..518 {
+            channel.tick(); // timer expires, wave position becomes 1
+        }
+        assert_eq!(channel.read(WAVE_RAM_END), wave[0]); // mirrors current byte
+        channel.write(WAVE_RAM_END, 0x5A); // writes the mirrored byte
         channel.tick();
+        assert_eq!(channel.read(WAVE_RAM_START), 0x5A);
+        channel.tick(); // access window closes
+        assert_eq!(channel.read(WAVE_RAM_START), 0xFF);
+        channel.write(WAVE_RAM_START, 0x99); // ignored
 
-        assert_eq!(channel.wave_position, 0);
-        assert_eq!(channel.frequency_timer, initial_timer);
+        channel.write(NR30_ADDRESS, 0); // disable DAC to read wave RAM directly
+        assert_eq!(channel.read(WAVE_RAM_START), 0x5A);
+        assert_eq!(channel.read(WAVE_RAM_END), wave[WAVE_RAM_SIZE - 1]);
     }
 
     #[test]
-    fn frequency_timer_period_is_maximum_at_zero_frequency() {
+    fn output_scales_wave_nibbles_by_output_level() {
+        let mut wave = [0; WAVE_RAM_SIZE];
+        wave[0] = 0xAB;
+        wave[1] = 0xCD;
+        wave[2] = 0xEF;
         let mut channel = Channel3::new();
+        load_wave_ram(&mut channel, wave);
+        channel.write(NR30_ADDRESS, DAC_ENABLED);
+        channel.write(
+            NR32_ADDRESS,
+            NR32_OUTPUT_LEVEL_FULL << NR32_OUTPUT_LEVEL_SHIFT,
+        );
+        channel.write(NR33_ADDRESS, 0xFF);
+        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+        assert_eq!(channel.get_output(), 0x0A); // high nibble of byte 0
 
-        channel.write(NR30_ADDRESS, NR30_DAC_MASK);
-        channel.write(NR33_ADDRESS, 0);
-        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
+        for (level, expected) in [
+            (NR32_OUTPUT_LEVEL_FULL, 0x0A),
+            (NR32_OUTPUT_LEVEL_HALF, 0x05),
+            (NR32_OUTPUT_LEVEL_QUARTER, 0x02),
+            (NR32_OUTPUT_LEVEL_MUTE, 0x00),
+        ] {
+            channel.write(NR32_ADDRESS, level << NR32_OUTPUT_LEVEL_SHIFT);
+            assert_eq!(channel.get_output(), expected, "level {level}");
+        }
 
-        assert_eq!(channel.get_frequency_period(), 4096);
+        // Restore full volume and step through low/high nibbles: 8 ticks for
+        // the first step (6-cycle delay + 2), then 2 ticks per step.
+        channel.write(
+            NR32_ADDRESS,
+            NR32_OUTPUT_LEVEL_FULL << NR32_OUTPUT_LEVEL_SHIFT,
+        );
+        let mut samples = Vec::new();
+        for _ in 0..8 {
+            channel.tick();
+        }
+        samples.push(channel.get_output());
+        for _ in 0..3 {
+            for _ in 0..2 {
+                channel.tick();
+            }
+            samples.push(channel.get_output());
+        }
+        assert_eq!(samples, [0x0B, 0x0C, 0x0D, 0x0E]);
     }
 
     #[test]
-    fn frequency_timer_period_is_minimum_at_maximum_frequency() {
+    fn frequency_period_bounds_determine_wave_step_rate() {
+        let mut slow = triggered(0); // period 4096 + 6 delay
+        for _ in 0..4101 {
+            slow.tick();
+        }
+        assert_eq!(slow.wave_position, 0);
+        slow.tick();
+        assert_eq!(slow.wave_position, 1);
+
+        let mut fast = triggered(MAX_FREQUENCY); // period 2 + 6 delay
+        for _ in 0..7 {
+            fast.tick();
+        }
+        assert_eq!(fast.wave_position, 0);
+        fast.tick();
+        assert_eq!(fast.wave_position, 1);
+        for _ in 0..2 {
+            fast.tick();
+        }
+        assert_eq!(fast.wave_position, 2);
+        for _ in 0..64 {
+            fast.tick(); // 32 steps: wraps back to position 2
+        }
+        assert_eq!(fast.wave_position, 2);
+    }
+
+    #[test]
+    fn length_counter_disables_channel_only_when_length_enabled() {
+        let mut with_length = triggered(0);
+        with_length.write(NR31_ADDRESS, 0xFF); // 1 step left
+        with_length.write(NR34_ADDRESS, NR34_TRIGGER_MASK | NR34_LENGTH_ENABLE_MASK);
+        assert!(with_length.is_active());
+        with_length.clock_length();
+        assert!(!with_length.is_active());
+
+        let mut without_length = triggered(0);
+        without_length.write(NR31_ADDRESS, 0xFF);
+        without_length.write(NR34_ADDRESS, NR34_TRIGGER_MASK);
+        without_length.clock_length();
+        assert!(without_length.is_active());
+    }
+
+    #[test]
+    fn extra_length_clock_on_length_enable_and_trigger() {
         let mut channel = Channel3::new();
+        channel.write_with_extra_length_clock(NR31_ADDRESS, 0xFF, false); // 1 step left
+        channel.write_with_extra_length_clock(NR34_ADDRESS, NR34_LENGTH_ENABLE_MASK, true);
+        assert_eq!(channel.get_length_counter_for_test(), 0);
+        assert!(!channel.is_active());
 
-        channel.write(NR30_ADDRESS, NR30_DAC_MASK);
-        channel.write(NR33_ADDRESS, u8::MAX);
-        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK | NR34_FREQUENCY_MASK);
-
-        assert_eq!(channel.get_frequency_period(), 2);
+        channel.write(NR30_ADDRESS, DAC_ENABLED);
+        channel.write_with_extra_length_clock(
+            NR34_ADDRESS,
+            NR34_TRIGGER_MASK | NR34_LENGTH_ENABLE_MASK,
+            true,
+        );
+        assert!(channel.is_active());
+        assert_eq!(
+            channel.get_length_counter_for_test(),
+            CHANNEL3_LENGTH_COUNTER_MAX - 1
+        );
     }
 
     #[test]
-    fn channel3_length_counter_can_be_written_when_apu_is_disabled() {
-        const NR52_ADDRESS: u16 = 0xFF26;
-        const NR31_ADDRESS: u16 = 0xFF1B;
+    fn retrigger_corrupts_wave_ram_when_fetch_is_imminent() {
+        let wave = wave_pattern();
 
-        const APU_DISABLE: u8 = 0x00;
-        const LENGTH_VALUE: u8 = 100;
-        const EXPECTED_LENGTH_COUNTER: u16 = CHANNEL3_LENGTH_COUNTER_MAX - LENGTH_VALUE as u16;
+        // Without ticking the timer is far above the lookahead window.
+        let mut no_corruption = Channel3::new();
+        load_wave_ram(&mut no_corruption, wave);
+        no_corruption.write(NR30_ADDRESS, DAC_ENABLED);
+        no_corruption.write(NR33_ADDRESS, 0x00);
+        no_corruption.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+        no_corruption.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+        no_corruption.write(NR30_ADDRESS, 0);
+        assert_eq!(read_wave_ram(&no_corruption), wave);
 
+        // At wave position 5 the next fetch is byte 3 (< 4): copies byte 3 to 0.
+        // At position 9 the next fetch is byte 5 (>= 4): copies bytes 4..=7 to 0..=3.
+        let mut wave = wave;
+        wave[4] = 0x44;
+        wave[5] = 0x55;
+        wave[6] = 0x66;
+        wave[7] = 0x77;
+        for (target_steps, expected_wave) in [
+            (5u16, {
+                let mut expected = wave;
+                expected[0] = wave[3];
+                expected
+            }),
+            (9u16, {
+                let mut expected = wave;
+                expected[..4].copy_from_slice(&wave[4..8]);
+                expected
+            }),
+        ] {
+            let mut channel = Channel3::new();
+            load_wave_ram(&mut channel, wave);
+            channel.write(NR30_ADDRESS, DAC_ENABLED);
+            channel.write(NR33_ADDRESS, 0x00);
+            channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+
+            // Trigger delay 6 + initial 512 period, then 512 ticks per step.
+            for _ in 0..518 + (target_steps - 1) * 512 + 510 {
+                channel.tick();
+            }
+            assert_eq!(u16::from(channel.wave_position), target_steps);
+
+            channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+            channel.write(NR30_ADDRESS, 0); // inactive for direct wave RAM reads
+
+            assert_eq!(
+                read_wave_ram(&channel),
+                expected_wave,
+                "steps {target_steps}"
+            );
+        }
+    }
+
+    #[test]
+    fn reset_clears_state_but_preserves_length_counter_and_wave_ram() {
+        let wave = wave_pattern();
+        let mut channel = Channel3::new();
+        load_wave_ram(&mut channel, wave);
+        channel.write(NR31_ADDRESS, 100);
+        channel.write(NR30_ADDRESS, DAC_ENABLED);
+        channel.write(NR34_ADDRESS, NR34_TRIGGER_MASK | 0x07);
+        assert!(channel.is_active());
+
+        channel.reset();
+
+        assert!(!channel.is_active());
+        assert_eq!(
+            channel.get_length_counter_for_test(),
+            CHANNEL3_LENGTH_COUNTER_MAX - 100
+        );
+        assert_eq!(channel.read(NR30_ADDRESS), 0x7F);
+        assert_eq!(channel.read(NR31_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR32_ADDRESS), 0x9F);
+        assert_eq!(channel.read(NR33_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR34_ADDRESS), 0xBF);
+        assert_eq!(read_wave_ram(&channel), wave);
+    }
+
+    #[test]
+    fn length_counter_can_be_written_when_apu_is_disabled() {
         let mut apu = Apu::new();
 
-        apu.write(NR52_ADDRESS, APU_DISABLE);
-        apu.write(NR31_ADDRESS, LENGTH_VALUE);
+        apu.write(0xFF26, 0x00); // NR52: APU off
+        apu.write(NR31_ADDRESS, 100);
 
         assert_eq!(
             apu.channel3.get_length_counter_for_test(),
-            EXPECTED_LENGTH_COUNTER
+            CHANNEL3_LENGTH_COUNTER_MAX - 100
         );
-        assert_eq!(apu.read(NR52_ADDRESS), 0x70);
-    }
-
-    #[test]
-    fn reset_preserves_length_counter() {
-        const LENGTH_VALUE: u8 = 100;
-        const EXPECTED_LENGTH: u16 = CHANNEL3_LENGTH_COUNTER_MAX - LENGTH_VALUE as u16;
-
-        let mut channel = Channel3::new();
-        channel.write_length_counter(LENGTH_VALUE);
-
-        channel.reset();
-
-        assert_eq!(channel.get_length_counter_for_test(), EXPECTED_LENGTH);
-    }
-
-    #[test]
-    fn reset_preserves_wave_ram() {
-        const WAVE_RAM_ADDRESS: u16 = 0xFF30;
-        const WAVE_RAM_VALUE: u8 = 0xA5;
-
-        let mut channel = Channel3::new();
-
-        channel.write(WAVE_RAM_ADDRESS, WAVE_RAM_VALUE);
-        channel.reset();
-
-        assert_eq!(channel.read(WAVE_RAM_ADDRESS), WAVE_RAM_VALUE);
+        assert_eq!(apu.read(0xFF26), 0x70);
     }
 }
