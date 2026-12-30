@@ -260,175 +260,134 @@ impl Default for Registers {
 mod tests {
     use super::*;
 
-    mod registers {
-        use super::*;
-        use rand::RngExt;
+    const REPRESENTATIVE_U16: [u16; 5] = [0x0000, 0x0001, 0x00FF, 0x1234, 0xFFFF];
+    const REPRESENTATIVE_U8: [u8; 6] = [0x00, 0x01, 0x7F, 0x80, 0xA5, 0xFF];
+    const ALL_FLAGS: u8 = 0xF0;
 
-        #[test]
-        fn set_and_get_af() {
-            let mut cpu = Registers::new();
+    #[test]
+    fn power_on_starts_with_zeroed_registers() {
+        let regs = Registers::power_on();
 
-            let mut rng = rand::rng();
-            let value: u16 = rng.random();
+        assert_eq!(regs.get_af(), 0x0000);
+        assert_eq!(regs.get_bc(), 0x0000);
+        assert_eq!(regs.get_de(), 0x0000);
+        assert_eq!(regs.get_hl(), 0x0000);
+        assert_eq!(regs.get_sp(), 0x0000);
+        assert_eq!(regs.get_pc(), 0x0000);
+    }
 
-            cpu.set_af(value);
-
-            assert_eq!(cpu.get_af(), value);
-        }
-
-        #[test]
-        fn set_and_get_bc() {
-            let mut cpu = Registers::new();
-
-            let mut rng = rand::rng();
-            let value: u16 = rng.random();
-
-            cpu.set_bc(value);
-
-            assert_eq!(cpu.get_bc(), value);
-        }
-
-        #[test]
-        fn set_and_get_de() {
-            let mut cpu = Registers::new();
-
-            let mut rng = rand::rng();
-
-            let value: u16 = rng.random();
-
-            cpu.set_de(value);
-
-            assert_eq!(cpu.get_de(), value);
-        }
-
-        #[test]
-        fn set_and_get_hl() {
-            let mut cpu = Registers::new();
-
-            let mut rng = rand::rng();
-            let value: u16 = rng.random();
-
-            cpu.set_hl(value);
-
-            assert_eq!(cpu.get_hl(), value);
-        }
-
-        #[test]
-        fn set_and_get_pc() {
-            let mut rng = rand::rng();
-
-            let value: u16 = rng.random();
-
-            let mut cpu = Registers::new();
-            cpu.set_pc(value);
-
-            assert_eq!(cpu.get_pc(), value);
-        }
-
-        #[test]
-        fn set_and_get_sp() {
-            let mut rng = rand::rng();
-
-            let value: u16 = rng.random();
-
-            let mut cpu = Registers::new();
-            cpu.set_sp(value);
-
-            assert_eq!(cpu.get_sp(), value);
+    #[test]
+    fn post_boot_matches_documented_dmg_state_and_is_default() {
+        for regs in [
+            Registers::post_boot(),
+            Registers::new(),
+            Registers::default(),
+        ] {
+            assert_eq!(regs.get_a(), 0x01);
+            assert_eq!(regs.get_af(), 0x01B0);
+            assert_eq!(regs.get_bc(), 0x0013);
+            assert_eq!(regs.get_de(), 0x00D8);
+            assert_eq!(regs.get_hl(), 0x014D);
+            assert_eq!(regs.get_sp(), 0xFFFE);
+            assert_eq!(regs.get_pc(), 0x0100);
         }
     }
-    mod flags {
-        use super::*;
 
-        #[test]
-        fn set_zero() {
-            let mut cpu = Registers::new();
+    #[test]
+    fn eight_bit_register_accessors_round_trip() {
+        let accessors: [(fn(&mut Registers, u8), fn(&Registers) -> u8); 7] = [
+            (Registers::set_a, Registers::get_a),
+            (Registers::set_b, Registers::get_b),
+            (Registers::set_c, Registers::get_c),
+            (Registers::set_d, Registers::get_d),
+            (Registers::set_e, Registers::get_e),
+            (Registers::set_h, Registers::get_h),
+            (Registers::set_l, Registers::get_l),
+        ];
 
-            cpu.set_zero(true);
-            assert!(cpu.get_zero());
+        for (set, get) in accessors {
+            for value in REPRESENTATIVE_U8 {
+                let mut regs = Registers::power_on();
+                set(&mut regs, value);
 
-            cpu.set_zero(false);
-            assert!(!cpu.get_zero());
+                assert_eq!(get(&regs), value);
+            }
+        }
+    }
+
+    #[test]
+    fn sixteen_bit_pairs_round_trip_and_split_into_bytes() {
+        let pairs: [(fn(&mut Registers, u16), fn(&Registers) -> u16); 4] = [
+            (Registers::set_af, Registers::get_af),
+            (Registers::set_bc, Registers::get_bc),
+            (Registers::set_de, Registers::get_de),
+            (Registers::set_hl, Registers::get_hl),
+        ];
+
+        for (set, get) in pairs {
+            for value in REPRESENTATIVE_U16 {
+                let mut regs = Registers::power_on();
+                set(&mut regs, value);
+
+                assert_eq!(get(&regs), value);
+            }
         }
 
-        #[test]
-        fn set_subtract() {
-            let mut cpu = Registers::new();
+        let mut regs = Registers::power_on();
+        regs.set_af(0xDEF0);
+        regs.set_bc(0x1234);
+        regs.set_de(0x5678);
+        regs.set_hl(0x9ABC);
 
-            cpu.set_subtract(true);
-            assert!(cpu.get_subtract());
+        assert_eq!((regs.get_a(), regs.get_af() & 0xFF), (0xDE, 0xF0));
+        assert_eq!((regs.get_b(), regs.get_c()), (0x12, 0x34));
+        assert_eq!((regs.get_d(), regs.get_e()), (0x56, 0x78));
+        assert_eq!((regs.get_h(), regs.get_l()), (0x9A, 0xBC));
+    }
 
-            cpu.set_subtract(false);
-            assert!(!cpu.get_subtract());
+    #[test]
+    fn flags_map_to_documented_bits_and_preserve_each_other() {
+        let flags: [(&str, u8, fn(&mut Registers, bool), fn(&Registers) -> bool); 4] = [
+            ("Z", 0x80, Registers::set_zero, Registers::get_zero),
+            ("N", 0x40, Registers::set_subtract, Registers::get_subtract),
+            (
+                "H",
+                0x20,
+                Registers::set_half_carry,
+                Registers::get_half_carry,
+            ),
+            ("C", 0x10, Registers::set_carry, Registers::get_carry),
+        ];
+
+        for &(name, mask, set_flag, get_flag) in &flags {
+            let mut regs = Registers::power_on();
+
+            set_flag(&mut regs, true);
+            assert!(get_flag(&regs), "{name} was not set");
+            assert_eq!(regs.get_af() & 0xFF, u16::from(mask), "{name} bit position");
+
+            set_flag(&mut regs, false);
+            assert!(!get_flag(&regs), "{name} was not cleared");
+            assert_eq!(regs.get_af() & 0xFF, 0, "{name} bit after clear");
         }
 
-        #[test]
-        fn set_half_carry() {
-            let mut cpu = Registers::new();
+        for &(name, mask, set_flag, _) in &flags {
+            let mut regs = Registers::power_on();
+            regs.set_af(u16::from(ALL_FLAGS));
 
-            cpu.set_half_carry(true);
-            assert!(cpu.get_half_carry());
+            set_flag(&mut regs, false);
+            assert_eq!(
+                regs.get_af() & 0xFF,
+                u16::from(ALL_FLAGS & !mask),
+                "clearing {name} changed another flag"
+            );
 
-            cpu.set_half_carry(false);
-            assert!(!cpu.get_half_carry());
-        }
-
-        #[test]
-        fn set_carry() {
-            let mut cpu = Registers::new();
-
-            cpu.set_carry(true);
-            assert!(cpu.get_carry());
-
-            cpu.set_carry(false);
-            assert!(!cpu.get_carry());
-        }
-
-        #[test]
-        fn setting_flags_does_not_modify_other_flags() {
-            let mut cpu = Registers::new();
-
-            cpu.set_zero(true);
-            assert!(cpu.get_zero());
-            assert!(!cpu.get_subtract());
-
-            assert!(cpu.get_half_carry());
-            assert!(cpu.get_carry());
-
-            cpu.set_subtract(true);
-            assert!(cpu.get_zero());
-            assert!(cpu.get_subtract());
-            assert!(cpu.get_half_carry());
-            assert!(cpu.get_carry());
-
-            cpu.set_half_carry(false);
-            assert!(cpu.get_zero());
-            assert!(cpu.get_subtract());
-            assert!(!cpu.get_half_carry());
-            assert!(cpu.get_carry());
-
-            cpu.set_carry(false);
-            assert!(cpu.get_zero());
-            assert!(cpu.get_subtract());
-            assert!(!cpu.get_half_carry());
-            assert!(!cpu.get_carry());
-        }
-
-        #[test]
-        fn clearing_flags_does_not_modify_other_flags() {
-            let mut cpu = Registers::new();
-
-            cpu.set_zero(true);
-            cpu.set_subtract(true);
-            cpu.set_half_carry(true);
-            cpu.set_carry(true);
-
-            cpu.set_subtract(false);
-
-            assert!(cpu.get_zero());
-            assert!(!cpu.get_subtract());
-            assert!(cpu.get_half_carry());
-            assert!(cpu.get_carry());
+            set_flag(&mut regs, true);
+            assert_eq!(
+                regs.get_af() & 0xFF,
+                u16::from(ALL_FLAGS),
+                "setting {name} changed another flag"
+            );
         }
     }
 }
