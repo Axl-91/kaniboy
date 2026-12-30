@@ -1,5 +1,7 @@
 use super::*;
 
+mod common;
+
 mod adc;
 mod add;
 mod and;
