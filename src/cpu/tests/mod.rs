@@ -3,7 +3,7 @@ use rand::RngExt;
 use crate::cartridge::Cartridge;
 use crate::cartridge::mbc::create_mbc1;
 use crate::memory::MemoryBus;
-use crate::memory::map::{ROM_BANK_SIZE, WRAM_END, WRAM_START};
+use crate::memory::map::{ROM_BANK_SIZE, WRAM_START};
 
 use super::*;
 
@@ -39,7 +39,7 @@ fn create_cpu(opcode: u8, low_value: Option<u8>, high_value: Option<u8>) -> Cpu 
     create_cpu_with_program(&program)
 }
 
-fn test_wram_address() -> u16 {
+const fn test_wram_address() -> u16 {
     TEST_WRAM_ADDRESS
 }
 
