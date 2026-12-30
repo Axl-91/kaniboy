@@ -45,11 +45,11 @@ pub(super) struct Channel4 {
     length_counter: LengthCounter,
     length_enabled: bool,
 
-    pub lfsr: u16,
+    pub(super) lfsr: u16,
     volume: u8,
     envelope_timer: u8,
 
-    pub noise_timer: u32,
+    noise_timer: u32,
 }
 
 impl Channel4 {
@@ -252,420 +252,284 @@ mod tests {
 
     use super::*;
 
+    const DAC_ENABLED: u8 = 0xF0; // volume 15, decreasing, period 0
     const MAX_VOLUME: u8 = 0x0F;
+    const NOISE_CLOCKS_TO_CLEAR_LONG_LFSR: u32 = 15;
+    const NOISE_CLOCKS_TO_CLEAR_SHORT_LFSR: u32 = 7;
 
-    #[test]
-    fn length_register_reads_as_ones() {
-        let channel = Channel4::new();
+    fn triggered(nr42: u8, nr43: u8) -> Channel4 {
+        let mut channel = Channel4::new();
+        channel.write(NR42_ADDRESS, nr42);
+        channel.write(NR43_ADDRESS, nr43);
+        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        channel
+    }
 
-        assert_eq!(channel.read(NR41_ADDRESS), NR41_READ_VALUE);
+    /// Triggers in long mode (8 T-cycles per noise clock) and advances to the
+    /// first noise clock that clears the LFSR output bit.
+    fn cleared_output(nr42: u8) -> Channel4 {
+        let mut channel = triggered(nr42, 0);
+        for _ in 0..NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * 8 {
+            channel.tick();
+        }
+        channel
     }
 
     #[test]
-    fn trigger_bit_reads_as_zero() {
+    fn register_reads_apply_masks_and_unknown_address_reads_ff() {
         let mut channel = Channel4::new();
+        channel.write(NR41_ADDRESS, 0x00);
+        channel.write(NR42_ADDRESS, 0b1100_0101);
+        channel.write(NR43_ADDRESS, 0b0101_1011);
+        channel.write(NR44_ADDRESS, NR44_LENGTH_ENABLE_MASK);
 
+        assert_eq!(channel.read(NR41_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR42_ADDRESS), 0b1100_0101);
+        assert_eq!(channel.read(NR43_ADDRESS), 0b0101_1011);
+        assert_eq!(channel.read(NR44_ADDRESS), 0xFF); // length enable | 0xBF
+        assert_eq!(channel.read(0xFF24), 0xFF);
+
+        // The trigger bit is stripped on write and reads back as zero.
         channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
         assert_eq!(channel.read(NR44_ADDRESS), NR44_READ_MASK);
     }
 
     #[test]
-    fn writing_length_register_loads_length_counter() {
+    fn trigger_requires_dac_and_disabling_dac_stops_output() {
         let mut channel = Channel4::new();
-        let length = 1;
+        assert!(!channel.is_active());
+        assert_eq!(channel.get_output(), 0);
+        for _ in 0..16 {
+            channel.tick(); // inactive channel ignores ticks
+        }
+        assert!(!channel.is_active());
 
-        channel.write(NR41_ADDRESS, length);
+        channel.write(NR42_ADDRESS, 0x07); // DAC disabled: only envelope bits set
+        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        assert!(!channel.is_active());
 
+        channel.write(NR42_ADDRESS, DAC_ENABLED);
+        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        assert!(channel.is_active());
+        assert_eq!(channel.get_output(), 0); // LFSR bit 0 starts set
+
+        channel.write(NR42_ADDRESS, 0);
+        assert!(!channel.is_active());
+        assert_eq!(channel.get_output(), 0);
+    }
+
+    #[test]
+    fn output_follows_envelope_volume_and_clamps() {
+        let mut increasing = cleared_output(0x19); // volume 1, +, period 1
+        assert_eq!(increasing.get_output(), 1);
+        for _ in 0..20 {
+            increasing.clock_envelope();
+        }
+        assert_eq!(increasing.get_output(), MAX_VOLUME);
+
+        let mut decreasing = cleared_output(0xE1); // volume 14, -, period 1
+        assert_eq!(decreasing.get_output(), 14);
+        for _ in 0..20 {
+            decreasing.clock_envelope();
+        }
+        assert_eq!(decreasing.get_output(), 0);
+
+        let mut static_volume = cleared_output(0x78); // volume 7, period 0
+        for _ in 0..16 {
+            static_volume.clock_envelope();
+        }
+        assert_eq!(static_volume.get_output(), 7);
+    }
+
+    #[test]
+    fn envelope_period_gates_volume_steps() {
+        let mut channel = cleared_output(0x1A); // volume 1, +, period 2
+        assert_eq!(channel.get_output(), 1);
+
+        channel.clock_envelope();
+        assert_eq!(channel.get_output(), 1);
+
+        channel.clock_envelope();
+        assert_eq!(channel.get_output(), 2);
+    }
+
+    #[test]
+    fn envelope_register_write_keeps_current_volume_until_retrigger() {
+        let mut channel = cleared_output(0xA1); // volume 10, decreasing, period 1
+        assert_eq!(channel.get_output(), 10);
+
+        channel.write(NR42_ADDRESS, 0x51); // volume 5, decreasing, period 1
+        assert_eq!(channel.get_output(), 10);
+
+        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        for _ in 0..NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * 8 {
+            channel.tick();
+        }
+        assert_eq!(channel.get_output(), 5);
+    }
+
+    #[test]
+    fn length_counter_disables_channel_only_when_length_enabled() {
+        let mut with_length = Channel4::new();
+        with_length.write(NR41_ADDRESS, 0xFF); // 1 step left
+        with_length.write(NR42_ADDRESS, DAC_ENABLED);
+        with_length.write(NR44_ADDRESS, NR44_TRIGGER_MASK | NR44_LENGTH_ENABLE_MASK);
+        assert!(with_length.is_active());
+        with_length.clock_length();
+        assert!(!with_length.is_active());
+
+        let mut without_length = Channel4::new();
+        without_length.write(NR41_ADDRESS, 0xFF);
+        without_length.write(NR42_ADDRESS, DAC_ENABLED);
+        without_length.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        without_length.clock_length();
+        assert!(without_length.is_active());
+    }
+
+    #[test]
+    fn extra_length_clock_on_length_enable_and_trigger() {
+        let mut channel = Channel4::new();
+        channel.write_with_extra_length_clock(NR41_ADDRESS, 0xFF, false); // 1 step left
+        channel.write_with_extra_length_clock(NR44_ADDRESS, NR44_LENGTH_ENABLE_MASK, true);
+        assert_eq!(channel.get_length_counter_for_test(), 0);
+        assert!(!channel.is_active());
+
+        channel.write(NR42_ADDRESS, DAC_ENABLED);
+        channel.write_with_extra_length_clock(
+            NR44_ADDRESS,
+            NR44_TRIGGER_MASK | NR44_LENGTH_ENABLE_MASK,
+            true,
+        );
+        assert!(channel.is_active());
         assert_eq!(
-            channel.length_counter.get_counter(),
-            LENGTH_COUNTER_MAX - u16::from(length)
+            channel.get_length_counter_for_test(),
+            LENGTH_COUNTER_MAX - 1
         );
     }
 
     #[test]
-    fn trigger_activates_channel_when_dac_is_enabled() {
-        let mut channel = Channel4::new();
+    fn long_and_short_lfsr_modes_clear_output_at_different_clocks() {
+        let mut long = triggered(DAC_ENABLED, 0x00);
+        let mut short = triggered(DAC_ENABLED, NR43_WIDTH_MODE_MASK);
 
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        for _ in 0..(NOISE_CLOCKS_TO_CLEAR_SHORT_LFSR - 1) * 8 {
+            long.tick();
+            short.tick();
+        }
+        assert_eq!(long.get_output(), 0);
+        assert_eq!(short.get_output(), 0);
 
-        assert!(channel.is_active());
+        for _ in 0..8 {
+            long.tick();
+            short.tick();
+        }
+        assert_eq!(short.get_output(), MAX_VOLUME);
+        assert_eq!(long.get_output(), 0);
+
+        for _ in 0..(NOISE_CLOCKS_TO_CLEAR_LONG_LFSR - NOISE_CLOCKS_TO_CLEAR_SHORT_LFSR) * 8 {
+            long.tick();
+        }
+        assert_eq!(long.get_output(), MAX_VOLUME);
     }
 
     #[test]
-    fn trigger_does_not_activate_channel_when_dac_is_disabled() {
-        let mut channel = Channel4::new();
+    fn long_mode_output_clears_after_fifteen_noise_clocks_for_every_divisor() {
+        let divisors = [8u32, 16, 32, 48, 64, 80, 96, 112];
 
-        channel.write(NR42_ADDRESS, 0);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        for (divisor_code, divisor) in divisors.into_iter().enumerate() {
+            let nr43 = divisor_code as u8;
+            let mut channel = triggered(DAC_ENABLED, nr43);
+            let clear_tick = NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * divisor;
 
-        assert!(!channel.is_active());
+            for _ in 0..clear_tick - 1 {
+                channel.tick();
+            }
+            assert_eq!(
+                channel.get_output(),
+                0,
+                "divisor code {divisor_code} cleared too early"
+            );
+
+            channel.tick();
+            assert_eq!(
+                channel.get_output(),
+                MAX_VOLUME,
+                "divisor code {divisor_code} did not clear at {clear_tick} ticks"
+            );
+        }
     }
 
     #[test]
-    fn disabling_dac_deactivates_channel() {
-        let mut channel = Channel4::new();
+    fn clock_shift_scales_noise_period() {
+        // Divisor code 3 -> 48 T-cycles, shift 2 -> 192 T-cycles per noise clock.
+        let clock_shift = 2u8;
+        let divisor = 48u32;
+        let period = divisor << clock_shift;
+        let mut channel = triggered(DAC_ENABLED, (clock_shift << 4) | 3);
 
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        assert!(channel.is_active());
-
-        channel.write(NR42_ADDRESS, 0);
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn trigger_resets_linear_feedback_shift_register() {
-        let mut channel = Channel4::new();
-
-        channel.lfsr = 0;
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        assert_eq!(channel.lfsr, 0x7FFF);
-    }
-
-    #[test]
-    fn lfsr_shifts_and_inserts_feedback_into_bit_14() {
-        let mut channel = Channel4::new();
-        channel.lfsr = 0b0000_0000_0000_0001;
-
-        channel.clock_lfsr();
-
-        assert_eq!(channel.lfsr, 1 << LFSR_LONG_MODE_BIT);
-    }
-
-    #[test]
-    fn short_mode_also_updates_bit_6() {
-        let mut channel = Channel4::new();
-        channel.nr43 = NR43_WIDTH_MODE_MASK;
-        channel.lfsr = 0b0000_0000_0000_0001;
-
-        channel.clock_lfsr();
-
-        assert_ne!(channel.lfsr & (1 << LFSR_SHORT_MODE_BIT), 0);
-    }
-
-    #[test]
-    fn noise_timer_uses_divisor_and_clock_shift() {
-        let mut channel = Channel4::new();
-        channel.nr43 = 0;
-
-        assert_eq!(channel.get_noise_period(), NOISE_DIVISOR_BASE);
-
-        channel.nr43 = 0b0000_0011;
-
-        assert_eq!(channel.get_noise_period(), NOISE_DIVISORS[3]);
-
-        channel.nr43 = 0b0010_0011;
-
-        assert_eq!(channel.get_noise_period(), NOISE_DIVISORS[3] << 2);
-    }
-
-    #[test]
-    fn output_is_zero_when_channel_is_inactive() {
-        let mut channel = Channel4::new();
-        channel.volume = MAX_VOLUME;
-        channel.lfsr = 0;
-
-        assert_eq!(channel.get_output(), 0);
-    }
-
-    #[test]
-    fn output_is_zero_when_dac_is_disabled() {
-        let mut channel = Channel4::new();
-        channel.nr42 = 0;
-        channel.volume = MAX_VOLUME;
-        channel.lfsr = 0;
-        channel.active = true;
-
-        assert_eq!(channel.get_output(), 0);
-    }
-
-    #[test]
-    fn output_is_zero_when_lfsr_low_bit_is_set() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-        channel.lfsr = 1;
-
-        assert_eq!(channel.get_output(), 0);
-    }
-
-    #[test]
-    fn output_returns_envelope_volume_when_lfsr_low_bit_is_clear() {
-        let mut channel = Channel4::new();
-        let initial_volume = MAX_VOLUME - 2;
-
-        channel.write(NR42_ADDRESS, initial_volume << 4);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-        channel.lfsr = 0;
-
-        assert_eq!(channel.get_output(), initial_volume);
-    }
-
-    #[test]
-    fn lfsr_does_not_advance_before_noise_timer_expires() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        let initial_lfsr = channel.lfsr;
-        let period = channel.get_noise_period();
-
-        for _ in 0..period - 1 {
+        for _ in 0..NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * period - 1 {
             channel.tick();
         }
-
-        assert_eq!(channel.lfsr, initial_lfsr);
-        assert_eq!(channel.noise_timer, 1);
-    }
-
-    #[test]
-    fn lfsr_advances_when_noise_timer_expires() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        let initial_lfsr = channel.lfsr;
-        let period = channel.get_noise_period();
-
-        for _ in 0..period {
-            channel.tick();
-        }
-
-        assert_ne!(channel.lfsr, initial_lfsr);
-        assert_eq!(channel.noise_timer, period);
-    }
-
-    #[test]
-    fn envelope_increases_volume_when_clocked() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b0101_1001);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        assert_eq!(channel.volume, 5);
-
-        channel.clock_envelope();
-
-        assert_eq!(channel.volume, 6);
-    }
-
-    #[test]
-    fn envelope_decreases_volume_when_clocked() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b0101_0001);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        assert_eq!(channel.volume, 5);
-
-        channel.clock_envelope();
-
-        assert_eq!(channel.volume, 4);
-    }
-
-    #[test]
-    fn channel_deactivates_when_length_counter_expires() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR41_ADDRESS, 0b0011_1111);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK | NR44_LENGTH_ENABLE_MASK);
-
-        assert!(channel.is_active());
-
-        for _ in 0..LENGTH_COUNTER_MAX {
-            channel.clock_length();
-        }
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn lfsr_shifts_and_updates_feedback_in_long_mode() {
-        let mut channel = Channel4::new();
-
-        channel.clock_lfsr();
-
-        assert_eq!(channel.lfsr, LFSR_INITIAL_VALUE >> 1);
-    }
-
-    #[test]
-    fn lfsr_updates_bit_6_in_short_mode() {
-        let mut channel = Channel4::new();
-        channel.nr43 = NR43_WIDTH_MODE_MASK;
-
-        channel.clock_lfsr();
-
-        let expected = (LFSR_INITIAL_VALUE >> 1) & !(1 << LFSR_SHORT_MODE_BIT);
-
-        assert_eq!(channel.lfsr, expected);
-    }
-
-    #[test]
-    fn noise_period_uses_divisor_code() {
-        let mut channel = Channel4::new();
-        channel.nr43 = 0b0000_0010;
-
-        assert_eq!(channel.get_noise_period(), 32);
-    }
-
-    #[test]
-    fn noise_period_applies_clock_shift() {
-        let mut channel = Channel4::new();
-        channel.nr43 = 0b0010_0001;
-
-        assert_eq!(channel.get_noise_period(), 64);
-    }
-
-    #[test]
-    fn output_is_zero_when_lfsr_bit_zero_is_set() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        assert_eq!(channel.lfsr & 1, 1);
         assert_eq!(channel.get_output(), 0);
-    }
 
-    #[test]
-    fn output_returns_volume_when_lfsr_bit_zero_is_clear() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-        channel.lfsr &= !1;
-
+        channel.tick();
         assert_eq!(channel.get_output(), MAX_VOLUME);
     }
 
     #[test]
-    fn tick_does_not_advance_lfsr_before_timer_expires() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        let initial_lfsr = channel.lfsr;
-        let period = channel.get_noise_period();
-
-        for _ in 0..period - 1 {
+    fn retrigger_resets_lfsr_and_noise_timer() {
+        let mut channel = triggered(DAC_ENABLED, 0);
+        for _ in 0..NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * 8 {
             channel.tick();
         }
+        assert_eq!(channel.get_output(), MAX_VOLUME);
 
-        assert_eq!(channel.lfsr, initial_lfsr);
-        assert_eq!(channel.noise_timer, 1);
-    }
-
-    #[test]
-    fn tick_advances_lfsr_when_timer_expires() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_0000);
         channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
+        assert_eq!(channel.get_output(), 0);
 
-        let initial_lfsr = channel.lfsr;
-        let period = channel.get_noise_period();
-
-        for _ in 0..period {
+        for _ in 0..NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * 8 - 1 {
             channel.tick();
         }
-
-        assert_ne!(channel.lfsr, initial_lfsr);
-        assert_eq!(channel.noise_timer, period);
-    }
-
-    #[test]
-    fn tick_does_not_advance_inactive_channel() {
-        let mut channel = Channel4::new();
-
-        let initial_lfsr = channel.lfsr;
-        let initial_timer = channel.noise_timer;
+        assert_eq!(channel.get_output(), 0);
 
         channel.tick();
-
-        assert_eq!(channel.lfsr, initial_lfsr);
-        assert_eq!(channel.noise_timer, initial_timer);
+        assert_eq!(channel.get_output(), MAX_VOLUME);
     }
 
     #[test]
-    fn channel_becomes_inactive_when_length_expires() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR41_ADDRESS, NR41_LENGTH_MASK);
-        channel.write(NR42_ADDRESS, 0b1111_0000);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK | NR44_LENGTH_ENABLE_MASK);
-
-        assert!(channel.is_active());
-
-        channel.clock_length();
-
-        assert!(!channel.is_active());
-    }
-
-    #[test]
-    fn envelope_does_not_increase_above_max_volume() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b1111_1001);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        channel.clock_envelope();
-
-        assert_eq!(channel.volume, MAX_VOLUME);
-    }
-
-    #[test]
-    fn envelope_does_not_decrease_below_zero() {
-        let mut channel = Channel4::new();
-
-        channel.write(NR42_ADDRESS, 0b0000_0001);
-        channel.write(NR44_ADDRESS, NR44_TRIGGER_MASK);
-
-        channel.clock_envelope();
-
-        assert_eq!(channel.volume, 0);
-    }
-
-    #[test]
-    fn channel4_length_counter_can_be_written_when_apu_is_disabled() {
-        const NR52_ADDRESS: u16 = 0xFF26;
-        const NR41_ADDRESS: u16 = 0xFF20;
-
-        const APU_DISABLE: u8 = 0x00;
-        const LENGTH_VALUE: u8 = 10;
-        const EXPECTED_LENGTH_COUNTER: u16 = LENGTH_COUNTER_MAX - LENGTH_VALUE as u16;
-
-        let mut apu = Apu::new();
-
-        apu.write(NR52_ADDRESS, APU_DISABLE);
-        apu.write(NR41_ADDRESS, LENGTH_VALUE);
-
-        assert_eq!(
-            apu.channel4.get_length_counter_for_test(),
-            EXPECTED_LENGTH_COUNTER
-        );
-        assert_eq!(apu.read(NR52_ADDRESS), 0x70);
-    }
-
-    #[test]
-    fn reset_preserves_length_counter() {
-        const LENGTH_VALUE: u8 = 10;
-        const EXPECTED_LENGTH: u16 = LENGTH_COUNTER_MAX - LENGTH_VALUE as u16;
-
-        let mut channel = Channel4::new();
-        channel.write_length_counter(LENGTH_VALUE);
+    fn reset_clears_state_but_preserves_length_counter() {
+        let mut channel = triggered(DAC_ENABLED, 0x00);
+        channel.write_length_counter(10);
+        for _ in 0..NOISE_CLOCKS_TO_CLEAR_LONG_LFSR * 8 {
+            channel.tick();
+        }
+        assert_eq!(channel.get_output(), MAX_VOLUME);
 
         channel.reset();
 
-        assert_eq!(channel.get_length_counter_for_test(), EXPECTED_LENGTH);
+        assert!(!channel.is_active());
+        assert_eq!(channel.get_output(), 0);
+        assert_eq!(
+            channel.get_length_counter_for_test(),
+            LENGTH_COUNTER_MAX - 10
+        );
+        assert_eq!(channel.read(NR41_ADDRESS), 0xFF);
+        assert_eq!(channel.read(NR42_ADDRESS), 0x00);
+        assert_eq!(channel.read(NR43_ADDRESS), 0x00);
+        assert_eq!(channel.read(NR44_ADDRESS), 0xBF);
+    }
+
+    #[test]
+    fn length_counter_can_be_written_when_apu_is_disabled() {
+        let mut apu = Apu::new();
+
+        apu.write(0xFF26, 0x00); // NR52: APU off
+        apu.write(NR41_ADDRESS, 10);
+
+        assert_eq!(
+            apu.channel4.get_length_counter_for_test(),
+            LENGTH_COUNTER_MAX - 10
+        );
+        assert_eq!(apu.read(0xFF26), 0x70);
     }
 }
