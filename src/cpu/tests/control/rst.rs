@@ -16,7 +16,7 @@ fn rst() {
     for (opcode, vector) in vectors {
         let mut cpu = create_cpu(opcode, None, None);
 
-        let sp = get_rand_wram_address();
+        let sp = test_wram_address();
         cpu.registers.set_sp(sp);
 
         cpu.step();

@@ -47,7 +47,7 @@ fn cp_from_hl() {
 
     let a = rng.random_range(0..=u8::MAX);
     let value = rng.random_range(0..=u8::MAX);
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0xBE, None, None);
 

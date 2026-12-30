@@ -84,7 +84,7 @@ fn sbc_from_hl() {
 
     let a = rng.random::<u8>();
     let value = rng.random::<u8>();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0x9E, None, None);
 
@@ -104,7 +104,7 @@ fn sbc_from_hl_with_borrow() {
 
     let a = rng.random::<u8>();
     let value = rng.random::<u8>();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0x9E, None, None);
 
@@ -255,7 +255,7 @@ fn sbc_register_advances_pc_by_one() {
 #[test]
 fn sbc_from_hl_advances_pc_by_one() {
     let mut rng = rand::rng();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0x9E, None, None);
 

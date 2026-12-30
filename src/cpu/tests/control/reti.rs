@@ -13,7 +13,7 @@ fn reti_restores_pc_and_enables_interrupts() {
     let mut rng = rand::rng();
 
     let return_pc = rng.random();
-    let initial_sp = get_rand_wram_address();
+    let initial_sp = test_wram_address();
 
     let mut cpu = create_cpu(0xD9, None, None);
 
@@ -35,7 +35,7 @@ fn interruption_followed_by_reti_restores_cpu_state() {
     let mut rng = rand::rng();
 
     let return_pc = rng.random_range(0x0100..=0x7FFF);
-    let initial_sp = get_rand_wram_address();
+    let initial_sp = test_wram_address();
 
     let mut rom = vec![0; ROM_BANK_SIZE * 2];
 

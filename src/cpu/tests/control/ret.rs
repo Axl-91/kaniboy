@@ -9,7 +9,7 @@ fn call() {
 
     let mut cpu = create_cpu(0xCD, Some(low), Some(high));
 
-    let sp = get_rand_wram_address();
+    let sp = test_wram_address();
     cpu.registers.set_sp(sp);
 
     cpu.step();
@@ -41,7 +41,7 @@ fn call_conditions() {
 
         let mut cpu = create_cpu(opcode, Some(low), Some(high));
 
-        let sp = get_rand_wram_address();
+        let sp = test_wram_address();
         cpu.registers.set_sp(sp);
 
         match condition {
@@ -81,7 +81,7 @@ fn call_condition_not_met() {
 
         let mut cpu = create_cpu(opcode, Some(low), Some(high));
 
-        let sp = get_rand_wram_address();
+        let sp = test_wram_address();
         cpu.registers.set_sp(sp);
 
         match condition {

@@ -80,7 +80,7 @@ fn adc_from_hl() {
 
     let mut cpu = create_cpu(0x8E, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
     let a = rng.random();
     let value = rng.random();
 
@@ -100,7 +100,7 @@ fn adc_from_hl_with_carry() {
 
     let mut cpu = create_cpu(0x8E, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
     let a = rng.random();
     let value = rng.random();
 

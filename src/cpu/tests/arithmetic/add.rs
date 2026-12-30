@@ -327,7 +327,7 @@ fn add_from_hl() {
 
     let mut cpu = create_cpu(0x86, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
     let a = rng.random();
     let value = rng.random();
 
@@ -351,7 +351,7 @@ fn add_from_hl() {
 fn add_from_hl_sets_zero_flag() {
     let mut cpu = create_cpu(0x86, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     cpu.registers.set_hl(address);
     cpu.registers.set_a(0);
@@ -366,7 +366,7 @@ fn add_from_hl_sets_zero_flag() {
 fn add_from_hl_clears_subtract_flag() {
     let mut cpu = create_cpu(0x86, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     cpu.registers.set_hl(address);
     cpu.registers.set_subtract(true);
@@ -380,7 +380,7 @@ fn add_from_hl_clears_subtract_flag() {
 fn add_from_hl_sets_half_carry() {
     let mut cpu = create_cpu(0x86, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     cpu.registers.set_hl(address);
     cpu.registers.set_a(0x0F);
@@ -395,7 +395,7 @@ fn add_from_hl_sets_half_carry() {
 fn add_from_hl_sets_carry() {
     let mut cpu = create_cpu(0x86, None, None);
 
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     cpu.registers.set_hl(address);
     cpu.registers.set_a(u8::MAX);

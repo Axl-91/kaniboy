@@ -52,7 +52,7 @@ fn sub_from_hl() {
 
     let a = rng.random::<u8>();
     let value = rng.random::<u8>();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0x96, None, None);
 
@@ -219,7 +219,7 @@ fn sub_register_advances_pc_by_one() {
 
 #[test]
 fn sub_from_hl_advances_pc_by_one() {
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0x96, None, None);
 

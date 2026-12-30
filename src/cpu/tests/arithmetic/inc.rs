@@ -228,7 +228,7 @@ fn increment_16bit_preserves_flags() {
 #[test]
 fn inc_from_hl_increments_memory() {
     let mut rng = rand::rng();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
     let initial_value = rng.random_range(u8::MIN..=u8::MAX);
     let expected_value = initial_value.wrapping_add(1);
 
@@ -244,7 +244,7 @@ fn inc_from_hl_increments_memory() {
 
 #[test]
 fn inc_from_hl_sets_zero_flag() {
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let mut cpu = create_cpu(0x34, None, None);
 
@@ -260,7 +260,7 @@ fn inc_from_hl_sets_zero_flag() {
 #[test]
 fn inc_from_hl_clears_subtract_flag() {
     let mut rng = rand::rng();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
     let initial_value = rng.random_range(u8::MIN..u8::MAX);
 
     let mut cpu = create_cpu(0x34, None, None);
@@ -277,7 +277,7 @@ fn inc_from_hl_clears_subtract_flag() {
 #[test]
 fn inc_from_hl_sets_half_carry_flag() {
     let mut rng = rand::rng();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
 
     let high_nibble = rng.random_range(0..=0x0F);
     let initial_value = (high_nibble << 4) | 0x0F;
@@ -296,7 +296,7 @@ fn inc_from_hl_sets_half_carry_flag() {
 #[test]
 fn inc_from_hl_preserves_carry_flag() {
     let mut rng = rand::rng();
-    let address = get_rand_wram_address();
+    let address = test_wram_address();
     let initial_value = rng.random_range(u8::MIN..=u8::MAX);
     let initial_carry = rng.random_bool(0.5);
 
