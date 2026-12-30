@@ -10,18 +10,13 @@ use super::*;
 /// Address where the Game Boy starts executing the game after the boot sequence.
 const GAME_ENTRY_POINT: u16 = 0x0100;
 
-fn create_cpu(opcode: u8, low_value: Option<u8>, high_value: Option<u8>) -> Cpu {
+/// Stable WRAM address with room on both sides for 16-bit stack/pointer tests.
+const TEST_WRAM_ADDRESS: u16 = WRAM_START + 0x0100;
+
+fn create_cpu_with_program(program: &[u8]) -> Cpu {
     let mut rom = vec![0; ROM_BANK_SIZE * 2];
-
-    rom[GAME_ENTRY_POINT as usize] = opcode;
-
-    if let Some(value) = low_value {
-        rom[GAME_ENTRY_POINT as usize + 1] = value;
-    }
-
-    if let Some(value) = high_value {
-        rom[GAME_ENTRY_POINT as usize + 2] = value;
-    }
+    let start = GAME_ENTRY_POINT as usize;
+    rom[start..start + program.len()].copy_from_slice(program);
 
     let mbc = create_mbc1(false, 0);
     let cartridge = Cartridge::new(rom, mbc);
@@ -30,12 +25,22 @@ fn create_cpu(opcode: u8, low_value: Option<u8>, high_value: Option<u8>) -> Cpu 
     Cpu::new(bus)
 }
 
-fn get_rand_wram_address() -> u16 {
-    let mut rng = rand::rng();
+fn create_cpu(opcode: u8, low_value: Option<u8>, high_value: Option<u8>) -> Cpu {
+    let mut program = vec![opcode];
 
-    // We don't return the first two or last byte of WRAM
-    // because some tests also access the previous or next addresses.
-    rng.random_range(WRAM_START + 2..WRAM_END)
+    if let Some(value) = low_value {
+        program.push(value);
+    }
+
+    if let Some(value) = high_value {
+        program.push(value);
+    }
+
+    create_cpu_with_program(&program)
+}
+
+fn test_wram_address() -> u16 {
+    TEST_WRAM_ADDRESS
 }
 
 mod arithmetic;
