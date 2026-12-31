@@ -1,250 +1,124 @@
+use super::common::*;
 use super::*;
 
+const SUB_REGISTER_T_CYCLES: u8 = 4;
+const SUB_MEMORY_T_CYCLES: u8 = 8;
+const SUB_IMMEDIATE_T_CYCLES: u8 = 8;
+
+const MEMORY_ADDRESSES: [u16; 2] = [test_wram_address(), 0xC1D2];
+
 #[test]
-fn sub_register() {
-    let mut rng = rand::rng();
+fn sub_a_register_operands_update_a_and_flags() {
+    for (code, source) in REGISTER_CODES {
+        let opcode = 0x90 | code;
 
-    let registers = [
-        (0x90, Register8::B),
-        (0x91, Register8::C),
-        (0x92, Register8::D),
-        (0x93, Register8::E),
-        (0x94, Register8::H),
-        (0x95, Register8::L),
-    ];
+        for a in TEST_VALUES_8 {
+            for value in TEST_VALUES_8 {
+                let operand = if source == Register8::A { a } else { value };
+                let (expected_a, expected_flags) = sub_with_flags(a, operand, 0);
+                let context = format!(
+                    "opcode {opcode:#04x} A {a:#04x} source {source:?} value {operand:#04x}"
+                );
 
-    let index = rng.random_range(0..registers.len());
-    let (opcode, register) = registers[index];
+                let mut cpu = create_cpu(opcode, None, None);
+                init_sentinel_registers(&mut cpu);
+                cpu.registers.set_a(a);
+                if source != Register8::A {
+                    cpu.set_register8(&source, value);
+                }
+                set_flags(
+                    &mut cpu,
+                    CpuFlags {
+                        zero: !expected_flags.zero,
+                        subtract: !expected_flags.subtract,
+                        half_carry: !expected_flags.half_carry,
+                        carry: !expected_flags.carry,
+                    },
+                );
 
-    let a = rng.random::<u8>();
-    let value = rng.random::<u8>();
+                let cycles = cpu.step();
 
-    let mut cpu = create_cpu(opcode, None, None);
-
-    cpu.registers.set_a(a);
-    cpu.set_register8(&register, value);
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_a(), a.wrapping_sub(value));
+                assert_eq!(cycles, SUB_REGISTER_T_CYCLES, "{context}");
+                assert_eq!(cpu.registers.get_pc(), GAME_ENTRY_POINT + 1, "{context}");
+                assert_flags(&cpu, expected_flags, &context);
+                assert_accumulator_and_registers(
+                    &cpu,
+                    expected_a,
+                    if source == Register8::A {
+                        None
+                    } else {
+                        Some((source, value))
+                    },
+                    &context,
+                );
+            }
+        }
+    }
 }
 
 #[test]
-fn sub_register_a() {
-    let mut rng = rand::rng();
+fn sub_a_from_hl_reads_memory_and_preserves_registers() {
+    for address in MEMORY_ADDRESSES {
+        for a in TEST_VALUES_8 {
+            for value in TEST_VALUES_8 {
+                let (expected_a, expected_flags) = sub_with_flags(a, value, 0);
+                let context = format!("address {address:#06x} A {a:#04x} value {value:#04x}");
 
-    let a = rng.random::<u8>();
+                let mut cpu = create_cpu(0x96, None, None);
+                init_sentinel_registers(&mut cpu);
+                cpu.registers.set_a(a);
+                cpu.registers.set_hl(address);
+                cpu.bus.write(address, value);
+                cpu.bus.write(address.wrapping_add(1), !value);
+                set_flags(
+                    &mut cpu,
+                    CpuFlags {
+                        zero: !expected_flags.zero,
+                        subtract: !expected_flags.subtract,
+                        half_carry: !expected_flags.half_carry,
+                        carry: !expected_flags.carry,
+                    },
+                );
 
-    let mut cpu = create_cpu(0x97, None, None);
+                let cycles = cpu.step();
 
-    cpu.registers.set_a(a);
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_a(), 0);
-    assert!(cpu.registers.get_zero());
-    assert!(cpu.registers.get_subtract());
+                assert_eq!(cycles, SUB_MEMORY_T_CYCLES, "{context}");
+                assert_eq!(cpu.registers.get_pc(), GAME_ENTRY_POINT + 1, "{context}");
+                assert_flags(&cpu, expected_flags, &context);
+                assert_eq!(cpu.bus.read(address), value, "{context}");
+                assert_eq!(cpu.bus.read(address.wrapping_add(1)), !value, "{context}");
+                assert_registers_with_hl(&cpu, expected_a, address, &context);
+            }
+        }
+    }
 }
 
 #[test]
-fn sub_from_hl() {
-    let mut rng = rand::rng();
-
-    let a = rng.random::<u8>();
-    let value = rng.random::<u8>();
-    let address = test_wram_address();
-
-    let mut cpu = create_cpu(0x96, None, None);
-
-    cpu.registers.set_a(a);
-    cpu.registers.set_hl(address);
-    cpu.bus.write(address, value);
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_a(), a.wrapping_sub(value));
-}
-
-#[test]
-fn sub_immediate() {
-    let mut rng = rand::rng();
-
-    let a = rng.random::<u8>();
-    let value = rng.random::<u8>();
-
-    let mut cpu = create_cpu(0xD6, Some(value), None);
-
-    cpu.registers.set_a(a);
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_a(), a.wrapping_sub(value));
-}
-
-#[test]
-fn sub_sets_zero_flag() {
-    let mut rng = rand::rng();
-
-    let value = rng.random::<u8>();
-
-    let mut cpu = create_cpu(0x97, None, None);
-
-    cpu.registers.set_a(value);
-
-    cpu.step();
-
-    assert!(cpu.registers.get_zero());
-}
-
-#[test]
-fn sub_clears_zero_flag() {
-    let mut rng = rand::rng();
-
-    let value = rng.random::<u8>();
-    let a = value.wrapping_add(1);
-
-    let mut cpu = create_cpu(0xD6, Some(value), None);
-
-    cpu.registers.set_a(a);
-
-    cpu.step();
-
-    assert!(!cpu.registers.get_zero());
-}
-
-#[test]
-fn sub_sets_subtract_flag() {
-    let mut rng = rand::rng();
-
-    let a = rng.random::<u8>();
-    let value = rng.random::<u8>();
-
-    let mut cpu = create_cpu(0xD6, Some(value), None);
-
-    cpu.registers.set_a(a);
-
-    cpu.step();
-
-    assert!(cpu.registers.get_subtract());
-}
-
-#[test]
-fn sub_sets_half_carry() {
-    let mut cpu = create_cpu(0xD6, Some(1), None);
-
-    cpu.registers.set_a(0);
-
-    cpu.step();
-
-    assert!(cpu.registers.get_half_carry());
-}
-
-#[test]
-fn sub_clears_half_carry() {
-    let mut rng = rand::rng();
-
-    let value = rng.random_range(0..=0x0F);
-    let low_nibble = rng.random_range(value..=0x0F);
-    let high_nibble = rng.random::<u8>() & 0xF0;
-    let a = high_nibble | low_nibble;
-
-    let mut cpu = create_cpu(0xD6, Some(value), None);
-
-    cpu.registers.set_a(a);
-
-    cpu.step();
-
-    assert!(!cpu.registers.get_half_carry());
-}
-
-#[test]
-fn sub_sets_carry() {
-    let mut rng = rand::rng();
-
-    let value = rng.random_range(1..=u8::MAX);
-
-    let mut cpu = create_cpu(0xD6, Some(value), None);
-
-    cpu.registers.set_a(0);
-
-    cpu.step();
-
-    assert!(cpu.registers.get_carry());
-}
-
-#[test]
-fn sub_clears_carry() {
-    let mut rng = rand::rng();
-
-    let value = rng.random::<u8>();
-    let a = rng.random_range(value..=u8::MAX);
-
-    let mut cpu = create_cpu(0xD6, Some(value), None);
-
-    cpu.registers.set_a(a);
-
-    cpu.step();
-
-    assert!(!cpu.registers.get_carry());
-}
-
-#[test]
-fn sub_register_advances_pc_by_one() {
-    let mut rng = rand::rng();
-
-    let registers = [
-        (0x90, Register8::B),
-        (0x91, Register8::C),
-        (0x92, Register8::D),
-        (0x93, Register8::E),
-        (0x94, Register8::H),
-        (0x95, Register8::L),
-        (0x97, Register8::A),
-    ];
-
-    let index = rng.random_range(0..registers.len());
-    let (opcode, register) = registers[index];
-
-    let mut cpu = create_cpu(opcode, None, None);
-
-    cpu.registers.set_a(rng.random());
-    cpu.set_register8(&register, rng.random());
-
-    let initial_pc = cpu.registers.get_pc();
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_pc(), initial_pc + 1);
-}
-
-#[test]
-fn sub_from_hl_advances_pc_by_one() {
-    let address = test_wram_address();
-
-    let mut cpu = create_cpu(0x96, None, None);
-
-    cpu.registers.set_a(1);
-    cpu.registers.set_hl(address);
-    cpu.bus.write(address, 1);
-
-    let initial_pc = cpu.registers.get_pc();
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_pc(), initial_pc + 1);
-}
-
-#[test]
-fn sub_immediate_advances_pc_by_two() {
-    let mut rng = rand::rng();
-
-    let mut cpu = create_cpu(0xD6, Some(rng.random()), None);
-
-    cpu.registers.set_a(rng.random());
-
-    let initial_pc = cpu.registers.get_pc();
-
-    cpu.step();
-
-    assert_eq!(cpu.registers.get_pc(), initial_pc + 2);
+fn sub_a_immediate_updates_a_and_flags() {
+    for a in TEST_VALUES_8 {
+        for value in TEST_VALUES_8 {
+            let (expected_a, expected_flags) = sub_with_flags(a, value, 0);
+            let context = format!("A {a:#04x} value {value:#04x}");
+
+            let mut cpu = create_cpu(0xD6, Some(value), None);
+            init_sentinel_registers(&mut cpu);
+            cpu.registers.set_a(a);
+            set_flags(
+                &mut cpu,
+                CpuFlags {
+                    zero: !expected_flags.zero,
+                    subtract: !expected_flags.subtract,
+                    half_carry: !expected_flags.half_carry,
+                    carry: !expected_flags.carry,
+                },
+            );
+
+            let cycles = cpu.step();
+
+            assert_eq!(cycles, SUB_IMMEDIATE_T_CYCLES, "{context}");
+            assert_eq!(cpu.registers.get_pc(), GAME_ENTRY_POINT + 2, "{context}");
+            assert_flags(&cpu, expected_flags, &context);
+            assert_accumulator_and_registers(&cpu, expected_a, None, &context);
+        }
+    }
 }
